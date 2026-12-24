@@ -3399,7 +3399,7 @@ void main() {
         const kp = this.kawasePrograms;
         const savedFb = gl.getParameter(gl.FRAMEBUFFER_BINDING);
         const savedScissor = gl.isEnabled(gl.SCISSOR_TEST);
-        const savedBox = gl.getParameter(gl.SCISSOR_BOX);
+        const savedBox = currentScissorBox(gl);
         gl.disable(gl.SCISSOR_TEST);
         gl.disable(gl.BLEND);
         let curSrc = this.backdropCropTex;
@@ -4657,6 +4657,22 @@ void main() {
   };
 
   // ../../var/minis/workspace/liquid-glass-webgl/src/components/liquid-glass/renderer/methods-elements.ts
+  /* getParameter(SCISSOR_BOX) is a synchronous round trip: it stalls the main
+   * thread until the GPU has drained its queue, on every blurred frame. Remember
+   * the box on our side instead. */
+  function trackScissorBox(gl) {
+    const setScissor = gl.scissor;
+    let box = [0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight];
+    gl.scissor = (x, y, w, h) => {
+      box = [x, y, w, h];
+      setScissor.call(gl, x, y, w, h);
+    };
+    gl.zephyrScissorBox = () => box;
+  }
+  function currentScissorBox(gl) {
+    return gl.zephyrScissorBox();
+  }
+
   function elementCacheSignature(el) {
     return JSON.stringify([
       el.rect.w,
@@ -5748,7 +5764,7 @@ void main() {
         const gl2 = this.gl;
         const savedFb = gl2.getParameter(gl2.FRAMEBUFFER_BINDING);
         const savedScissor = gl2.isEnabled(gl2.SCISSOR_TEST);
-        const savedBox = gl2.getParameter(gl2.SCISSOR_BOX);
+        const savedBox = currentScissorBox(gl2);
         gl2.disable(gl2.SCISSOR_TEST);
         if (!this.cacheCopyReadFbo) this.cacheCopyReadFbo = gl2.createFramebuffer();
         gl2.bindFramebuffer(gl2.FRAMEBUFFER, this.cacheCopyReadFbo);
@@ -5907,7 +5923,7 @@ void main() {
           const gl2 = this.gl;
           const savedFb = gl2.getParameter(gl2.FRAMEBUFFER_BINDING);
           const savedSc = gl2.isEnabled(gl2.SCISSOR_TEST);
-          const savedBox = gl2.getParameter(gl2.SCISSOR_BOX);
+          const savedBox = currentScissorBox(gl2);
           gl2.disable(gl2.SCISSOR_TEST);
           if (!this.cacheCopyReadFbo) this.cacheCopyReadFbo = gl2.createFramebuffer();
           gl2.bindFramebuffer(gl2.FRAMEBUFFER, this.cacheCopyReadFbo);
@@ -7253,8 +7269,11 @@ void main() {
     const rects = (_g = el.isBottomTabIndicator.tabContentRects) != null ? _g : [];
     const totalTabs = Math.min(ids.length, rects.length);
     const curFrac = tg ? tg.fraction : 0;
-    const startIdx = totalTabs > 8 ? Math.max(0, Math.min(totalTabs - 8, Math.round(curFrac) - 3)) : 0;
-    const n = Math.min(totalTabs - startIdx, 8);
+    // The shader samples every bound label for every lens pixel, several times over.
+    // A pressed lens (1.39 cells wide, labels at 1.2) reaches 1.5 cells at most, so
+    // only the labels it can show are bound.
+    const startIdx = Math.max(0, Math.ceil(curFrac - 1.6));
+    const n = Math.max(0, Math.min(totalTabs - 1, Math.floor(curFrac + 1.6)) - startIdx + 1);
     let boundCount = 0;
     for (let i = 0; i < 8; i++) {
       if (i < n) {
@@ -8686,6 +8705,7 @@ void main() {
         "uInsetPx",
         "uIndicatorPressProgress",
         "uIndicatorPanelOffset",
+        "uIndicatorAxisY",
         "uDpr",
         "uContainerCenter",
         "uContainerScale",
@@ -9050,7 +9070,7 @@ void main() {
       const tState0 = performance.now();
       const savedFb = gl.getParameter(gl.FRAMEBUFFER_BINDING);
       const savedScissor = gl.isEnabled(gl.SCISSOR_TEST);
-      const savedBox = gl.getParameter(gl.SCISSOR_BOX);
+      const savedBox = currentScissorBox(gl);
       gl.disable(gl.SCISSOR_TEST);
       gl.disable(gl.BLEND);
       const tState1 = performance.now();
@@ -9190,7 +9210,7 @@ void main() {
       const w = lvl.w, h = lvl.h;
       const savedFb = gl.getParameter(gl.FRAMEBUFFER_BINDING);
       const savedScissor = gl.isEnabled(gl.SCISSOR_TEST);
-      const savedBox = gl.getParameter(gl.SCISSOR_BOX);
+      const savedBox = currentScissorBox(gl);
       gl.disable(gl.SCISSOR_TEST);
       gl.disable(gl.BLEND);
       const tState1 = performance.now();
@@ -10131,6 +10151,7 @@ void main() {
         powerPreference: "low-power"
       });
       if (!gl) throw new Error("WebGL not supported");
+      trackScissorBox(gl);
       this.gl = gl;
       this.elementProgram = createProgram(gl, VERTEX_SHADER, ELEMENT_FRAGMENT_SHADER);
       this.shadowProgram = createProgram(gl, VERTEX_SHADER, SHADOW_FRAGMENT_SHADER);

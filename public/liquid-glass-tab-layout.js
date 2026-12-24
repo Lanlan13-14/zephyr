@@ -410,45 +410,93 @@
     return Math.max(2, Math.min(Number(deviceDpr) || 1, 3));
   }
 
-  /* Match the horizontal renderer transform, then constrain the *transformed*
-   * lens, not its unscaled DOM cell. Keep the spring state/velocity intact.
-   * The returned correction is applied only to this nav renderer instance. */
+  /* The nav canvas only has to cover the pill plus what is drawn outside it
+   * (24px shadow, 8px press growth, 4px panel shift). Covering the whole bar
+   * meant most of every frame was spent on blank pixels. */
+  var NAV_CANVAS_MARGIN = 40;
+  function navCanvasSpan(barLeft, barRight, navWidth) {
+    var left = Math.max(0, Math.floor(barLeft - NAV_CANVAS_MARGIN));
+    var right = Math.min(navWidth, Math.ceil(barRight + NAV_CANVAS_MARGIN));
+    return { x: left, w: Math.max(1, right - left) };
+  }
+
+  /* Offsets between cell centres. Cells can differ in width, so stepping by the
+   * left edge puts the lens off the label it is meant to surround. */
+  function centreOffsets(rects, axis) {
+    var at = axis === 'y'
+      ? function (r) { return r.y + r.h / 2; }
+      : function (r) { return r.x + r.w / 2; };
+    return rects.map(function (r) { return at(r) - at(rects[0]); });
+  }
+
+  /* Inverse of the lens position: which fraction puts the lens at `offset`. */
+  function fractionFromOffset(offsets, offset) {
+    var last = offsets.length - 1;
+    if (!(last > 0) || offset <= offsets[0]) return 0;
+    for (var i = 1; i <= last; i++) {
+      if (offset <= offsets[i]) return i - 1 + (offset - offsets[i - 1]) / Math.max(1e-6, offsets[i] - offsets[i - 1]);
+    }
+    return last;
+  }
+
+  function lerpAt(list, fraction) {
+    var i = Math.floor(fraction);
+    return list[i] + (list[Math.min(i + 1, list.length - 1)] - list[i]) * (fraction - i);
+  }
+
+  /* Match the renderer transform, then constrain the *transformed* lens, not its
+   * unscaled DOM cell. Along the bar the lens stays centred on the label and gives
+   * up size near an end: moving it inwards instead pushed the label off centre.
+   * Keep the spring state/velocity intact. The returned correction is applied only
+   * to this nav renderer instance. */
   function constrainNavIndicator(indicator, container, state, dpr) {
     var tg = state || {};
     var meta = indicator.isBottomTabIndicator;
+    var vertical = meta.axis === 'y';
     var rect = indicator.rect;
     var cr = container.rect;
     var offsets = meta.tabOffsets || [0];
     var fraction = Math.max(0, Math.min(offsets.length - 1, tg.fraction || 0));
-    var i = Math.floor(fraction);
-    var slide = offsets[i] + ((offsets[Math.min(i + 1, offsets.length - 1)] || 0) - offsets[i]) * (fraction - i);
+    var slide = lerpAt(offsets, fraction);
     var panel = tg.panelOffset || 0;
     var sxf = meta.scaleXFactor == null ? 1 : meta.scaleXFactor;
     var syf = meta.scaleYFactor == null ? 1 : meta.scaleYFactor;
     var velocity = (tg.velocity || 0) / 10;
-    var sx = indicator.freezePressScale ? 1 : (1 + ((tg.scaleX || 1) - 1) * sxf) /
-      (1 - Math.max(-0.2, Math.min(0.2, velocity * 0.75)) * sxf);
-    var sy = indicator.freezePressScale ? 1 : (1 + ((tg.scaleY || 1) - 1) * syf) *
-      (1 - Math.max(-0.2, Math.min(0.2, velocity * 0.25)) * syf);
+    var stretch = Math.max(-0.2, Math.min(0.2, velocity * 0.75));
+    var squash = Math.max(-0.2, Math.min(0.2, velocity * 0.25));
+    var sx = 1 + ((tg.scaleX || 1) - 1) * sxf;
+    var sy = 1 + ((tg.scaleY || 1) - 1) * syf;
+    if (indicator.freezePressScale) sx = sy = 1;
+    else if (vertical) { sx *= 1 - squash * sxf; sy /= 1 - stretch * syf; }
+    else { sx /= 1 - stretch * sxf; sy *= 1 - squash * syf; }
     sx *= indicator.elementScaleX == null ? 1 : indicator.elementScaleX;
     sy *= indicator.elementScaleY == null ? 1 : indicator.elementScaleY;
-    var containerScale = container.freezePressScale ? 1 : 1 + 16 / Math.max(1, cr.w) * (tg.pressProgress || 0);
+    var containerScale = container.freezePressScale ? 1
+      : 1 + 16 / Math.max(1, vertical ? cr.h : cr.w) * (tg.pressProgress || 0);
     var cw = cr.w * containerScale;
     var ch = cr.h * containerScale;
-    var left = cr.x + cr.w / 2 + panel - cw / 2;
-    var top = cr.y + cr.h / 2 - ch / 2;
+    var left = cr.x + cr.w / 2 + (vertical ? 0 : panel) - cw / 2;
+    var top = cr.y + cr.h / 2 + (vertical ? panel : 0) - ch / 2;
     var inset = Math.min(1 / (Number(dpr) || 1), cw / 2, ch / 2);
-    var w = Math.max(0, Math.min(rect.w * sx, cw - inset * 2));
-    var h = Math.max(0, Math.min(rect.h * sy, ch - inset * 2));
-    var cx = rect.x + rect.w / 2 + slide + panel;
-    var cy = rect.y + rect.h / 2;
-    var x = Math.max(left + inset, Math.min(left + cw - inset - w, cx - w / 2));
-    var y = Math.max(top + inset, Math.min(top + ch - inset - h, cy - h / 2));
+    var cx = rect.x + rect.w / 2 + (vertical ? 0 : slide + panel);
+    var cy = rect.y + rect.h / 2 + (vertical ? slide + panel : 0);
+    var cell = meta.tabWidths ? lerpAt(meta.tabWidths, fraction) : rect.w;
+    var along = function (centre, size, start, length) {
+      var middle = Math.max(start + inset, Math.min(start + length - inset, centre));
+      var fits = Math.max(0, Math.min(size, 2 * Math.min(middle - start - inset, start + length - inset - middle)));
+      return { at: middle - fits / 2, size: fits };
+    };
+    var across = function (centre, size, start, length) {
+      var fits = Math.max(0, Math.min(size, length - inset * 2));
+      return { at: Math.max(start + inset, Math.min(start + length - inset - fits, centre - fits / 2)), size: fits };
+    };
+    var h = (vertical ? across : along)(cx, cell * sx, left, cw);
+    var v = (vertical ? along : across)(cy, rect.h * sy, top, ch);
     return {
-      dx: x + w / 2 - cx, dy: y + h / 2 - cy,
-      scaleX: rect.w * sx > 0 ? w / (rect.w * sx) : 1,
-      scaleY: rect.h * sy > 0 ? h / (rect.h * sy) : 1,
-      rect: { x: x, y: y, w: w, h: h },
+      dx: h.at + h.size / 2 - cx, dy: v.at + v.size / 2 - cy,
+      scaleX: rect.w * sx > 0 ? h.size / (rect.w * sx) : 1,
+      scaleY: rect.h * sy > 0 ? v.size / (rect.h * sy) : 1,
+      rect: { x: h.at, y: v.at, w: h.size, h: v.size },
       bounds: { x: left, y: top, w: cw, h: ch },
     };
   }
@@ -457,6 +505,9 @@
     navGeometryKey: navGeometryKey,
     navPixelRatio: navPixelRatio,
     constrainNavIndicator: constrainNavIndicator,
+    navCanvasSpan: navCanvasSpan,
+    centreOffsets: centreOffsets,
+    fractionFromOffset: fractionFromOffset,
     pickEqualTabWidth: pickEqualTabWidth,
     equalTabCells: equalTabCells,
     indicatorRect: indicatorRect,

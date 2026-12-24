@@ -7048,7 +7048,7 @@ html.theme-circle-transition *::after {
 .main-nav.liquid-glass-on > #liquidGlassCanvas {
   display: block !important;
   position: absolute !important;
-  left: 0 !important;
+  left: var(--lg-canvas-x, 0) !important;
   top: 0 !important;
   right: 0 !important;
   bottom: auto !important;
