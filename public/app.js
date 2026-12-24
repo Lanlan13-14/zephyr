@@ -4893,6 +4893,21 @@ function placeConnectionMotionSurface(surface, rect) {
     surface.style.width = `${rect.width}px`;
     surface.style.height = `${rect.height}px`;
 }
+function resetConnectionModalForm(card) {
+    card.classList.remove('transient-mode');
+    card.setAttribute('data-mode', 'create');
+    if ($('#connEphemeral')) { $('#connEphemeral').checked = false; $('#connEphemeral').disabled = false; }
+    if ($('#connName')) $('#connName').required = true;
+    $('#connectionEphemeralGroup')?.classList.add('force-hidden');
+    document.querySelector('#connectionForm .connection-share-group:not(.connection-ephemeral-group)')?.classList.remove('force-hidden');
+    $('#connPassword') && ($('#connPassword').placeholder = '');
+    const banner = $('#transientConnectionBanner');
+    if (banner) {
+        banner.classList.add('force-hidden');
+        banner.innerHTML = `<strong>${t('临时连接')}</strong><span>· ${t('本次参数不会保存到主机库')}</span>`;
+    }
+    setConnectionTestLatency();
+}
 function resetConnectionMotionProxy(Motion, modal, card, surface, trigger) {
     if (Motion) {
         try {
@@ -5026,25 +5041,17 @@ function closeModal() {
     modal.setAttribute('aria-hidden', 'true');
     card.style.pointerEvents = 'none';
 
+    // One-time credentials go at once; anything that changes the layout waits for
+    // finish(), otherwise the form visibly jumps while it is still fading out.
     transientToken = '';
     transientHasCredential = false;
     connectionModalMode = 'create';
     $('#transientToken') && ($('#transientToken').value = '');
-    card.classList.remove('transient-mode');
-    card.setAttribute('data-mode', 'create');
-    if ($('#connEphemeral')) { $('#connEphemeral').checked = false; $('#connEphemeral').disabled = false; }
-    if ($('#connName')) $('#connName').required = true;
-    $('#connectionEphemeralGroup')?.classList.add('force-hidden');
-    document.querySelector('#connectionForm .connection-share-group:not(.connection-ephemeral-group)')?.classList.remove('force-hidden');
-    $('#connPassword') && ($('#connPassword').placeholder = '');
-    const banner = $('#transientConnectionBanner');
-    if (banner) {
-        banner.classList.add('force-hidden');
-        banner.innerHTML = `<strong>${t('临时连接')}</strong><span>· ${t('本次参数不会保存到主机库')}</span>`;
-    }
-    setConnectionTestLatency();
     closeAllToggleSelects();
     connectionScrimSet(false);
+    // Shrink from where the form is now: it may have been scrolled or have grown
+    // (advanced options, RDP fields) since it landed.
+    placeConnectionMotionSurface(surface, card.getBoundingClientRect());
 
     const Motion = sshKeyMotion.engine;
     const finish = () => {
@@ -5054,6 +5061,7 @@ function closeModal() {
         }
         void trigger?.offsetHeight;
         resetConnectionMotionProxy(Motion, modal, card, surface, trigger);
+        resetConnectionModalForm(card);
         connectionModalTrigger = null;
         requestAnimationFrame(() => trigger?.focus?.({ preventScroll: true }));
     };
@@ -17044,6 +17052,7 @@ function updatePasswordFormFields() {
 /* Post-change notification dialog. Email-bound accounts only get a pointer to
  * the mailbox (the rollback link travels by email); accounts without email get
  * the link in-app — the only remaining notification channel. */
+let passwordChangedCloseTimer = 0;
 function openPasswordChangedModal({ notifiedByEmail, rollbackUrl, rollbackExpiresAt } = {}) {
     const modal = $('#passwordChangedModal');
     if (!modal) return;
@@ -17058,15 +17067,21 @@ function openPasswordChangedModal({ notifiedByEmail, rollbackUrl, rollbackExpire
         if (urlInput) urlInput.value = rollbackUrl || '';
         if (expiry) expiry.textContent = rollbackExpiresAt ? t('有效期至：{time}', { time: formatDateTime(Number(rollbackExpiresAt)) }) : '';
     }
+    window.clearTimeout(passwordChangedCloseTimer);
+    modal.classList.remove('closing');
     modal.classList.add('show');
+    void modal.offsetWidth; // start the transition from the hidden state
+    modal.classList.add('app-visible');
     modal.setAttribute('aria-hidden', 'false');
     $('#passwordChangedOkBtn')?.focus();
 }
 function closePasswordChangedModal() {
     const modal = $('#passwordChangedModal');
-    if (!modal || !modal.classList.contains('show')) return;
-    modal.classList.remove('show');
+    if (!modal?.classList.contains('app-visible')) return;
+    modal.classList.remove('app-visible');
+    modal.classList.add('closing');
     modal.setAttribute('aria-hidden', 'true');
+    passwordChangedCloseTimer = window.setTimeout(() => modal.classList.remove('show', 'closing'), 340);
     /* Never keep the one-time link in the DOM once dismissed. */
     const urlInput = $('#passwordChangedRollbackUrl');
     if (urlInput) urlInput.value = '';

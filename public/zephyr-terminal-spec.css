@@ -7356,27 +7356,45 @@ html body.app-body .connection-card .card-actions .btn:not(.btn-primary):not(.bt
   border: 1px solid var(--z-glass-outer-border) !important;
 }
 
-/* 7) 首页「新建连接」弹窗及全站所有弹窗 (.modal-backdrop / #connectionModal / #proxyModal / #sshKeyModal / #snippetModal / #aiProviderModal / #adminUserModal) */
-html[data-theme="light"] body.app-body #connectionModalScrim,
-html[data-theme="light"] body.app-body #proxyModalScrim,
-html[data-theme="light"] body.app-body #sshKeyModalScrim,
-html[data-theme="light"] body.app-body #adminUserModalScrim,
-html[data-theme="light"] body.app-body #snippetModalScrim,
-html[data-theme="light"] body.app-body #shortcutEditorScrim,
-html[data-theme="light"] body.app-body #aiProviderModalScrim,
-html[data-theme="light"] body.app-body .modal-backdrop {
-  background: rgba(15, 23, 42, 0.08) !important;
+/* 7) 全站弹窗：唯一一层遮罩 + 近不透明、不做模糊的卡片 + 同一条弹簧。
+ * 遮罩与 .modal-backdrop 曾各压暗一层，后者不参与淡入淡出：打开首帧直接变暗，关闭收尾时再一帧变亮，
+ * 就是“灰色遮罩闪一下”。卡片的 backdrop-filter 在缩放时每帧重算，是掉帧的主因。 */
+:root {
+  --z-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --z-ease-spring-soft: cubic-bezier(0.22, 1.12, 0.36, 1);
 }
-html[data-theme="dark"] body.app-body #connectionModalScrim,
-html[data-theme="dark"] body.app-body #proxyModalScrim,
-html[data-theme="dark"] body.app-body #sshKeyModalScrim,
-html[data-theme="dark"] body.app-body #adminUserModalScrim,
-html[data-theme="dark"] body.app-body #snippetModalScrim,
-html[data-theme="dark"] body.app-body #shortcutEditorScrim,
-html[data-theme="dark"] body.app-body #aiProviderModalScrim,
-html[data-theme="dark"] body.app-body .modal-backdrop {
-  background: rgba(4, 8, 16, 0.24) !important;
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    /* 临界阻尼：遮罩、淡入淡出 */
+    --z-ease-spring: linear(0, 0.05, 0.1596, 0.2886, 0.4156, 0.5303, 0.6286, 0.7102, 0.7762, 0.8286, 0.8697, 0.9015, 0.926, 0.9446, 0.9587, 0.9694, 0.9773, 0.9833, 0.9877, 0.9909, 0.9934, 0.9951, 0.9965, 0.9974, 0.9981, 0.9986, 1);
+    /* 阻尼 0.86：卡片落位，过冲约 0.5% */
+    --z-ease-spring-soft: linear(0, 0.0377, 0.1271, 0.2411, 0.362, 0.4786, 0.5845, 0.6766, 0.7542, 0.8176, 0.8682, 0.9076, 0.9375, 0.9598, 0.9759, 0.9872, 0.9948, 0.9997, 1.0027, 1.0043, 1.0049, 1.005, 1.0047, 1.0041, 1.0036, 1.0029, 1);
+  }
 }
+html { --z-modal-dim: rgba(4, 8, 16, 0.42); }
+html[data-theme="light"] { --z-modal-dim: rgba(15, 23, 42, 0.154); }
+html body.app-body :is(#connectionModalScrim, #proxyModalScrim, #sshKeyModalScrim, #adminUserModalScrim, #snippetModalScrim, #shortcutEditorScrim, #aiProviderModalScrim) {
+  background: var(--z-modal-dim) !important;
+  transition-timing-function: var(--z-ease-spring);
+  will-change: opacity;
+}
+html body.app-body .modal-backdrop { background: transparent !important; }
+/* 没有来源按钮的弹窗：同一遮罩、同一弹簧，由 class 驱动。 */
+#passwordChangedModal::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--z-modal-dim);
+  opacity: 0;
+  transition: opacity .32s var(--z-ease-spring);
+}
+#passwordChangedModal.app-visible::before { opacity: 1; }
+html body.app-body #passwordChangedModal > .connection-modal {
+  transform: translate3d(0, 10px, 0) scale(.96);
+  transition: transform .46s var(--z-ease-spring-soft), opacity .2s ease-out;
+}
+html body.app-body #passwordChangedModal.app-visible > .connection-modal { transform: none; }
 /* 当 #connectionModal 展开静止时隐藏背后的 #connectionMotionSurface 代理层，杜绝双层毛玻璃叠加变白 */
 html body.app-body:has(#connectionModal.show:not(.opening):not(.closing)) #connectionMotionSurface {
   opacity: 0 !important;
@@ -7385,15 +7403,13 @@ html body.app-body:has(#connectionModal.show:not(.opening):not(.closing)) #conne
 html body.app-body .modal-backdrop > .connection-modal,
 html body.app-body .modal-backdrop > form,
 html body.app-body .modal-backdrop > div,
-html body.app-body #connectionModal > #connectionForm,
-html body.app-body #proxyModal > #proxyForm,
-html body.app-body #sshKeyModal > #sshKeyForm,
-html body.app-body #snippetModal > #snippetForm,
-html body.app-body #shortcutEditorModal > #shortcutEditorCard,
-html body.app-body #aiProviderModal > #aiProviderForm,
-html body.app-body #adminUserModal > #adminUserForm,
-html body.app-body #passwordChangedModal > div,
-html body.app-body #connectionMotionSurface,
+html body.app-body #connectionMotionSurface {
+  background: color-mix(in srgb, var(--surface) 96%, transparent) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid var(--z-glass-outer-border) !important;
+  box-shadow: var(--z-glass-shadow), 0 24px 64px -24px rgba(0, 0, 0, .28) !important;
+}
 html body.app-body #aiComposerSheet,
 html body.app-body #aiThinkingPopover,
 html body.app-body .zephyr-color-popover,

@@ -116,19 +116,38 @@ function defaultFor(ch) {
  *  Non-uniform scaleX ≠ scaleY (button→card) MUST use elliptical CSS radius
  *  (rx / ry). Compensating only by scaleX is what made the last frame jump
  *  from pill to rectangle when the surface landed on the button. */
-function paintRadius(st) {
+function paintRadius(st, exact = false) {
   const el = st.el;
   const visual = st.visualRadius;
   if (visual == null) return;
   if (st.radiusCompensate) {
     const sx = Math.max(0.001, Math.abs(st.tv.scaleX ?? st.tv.scale ?? 1));
     const sy = Math.max(0.001, Math.abs(st.tv.scaleY ?? st.tv.scale ?? 1));
+    // Every write redraws the whole surface at full size, unlike transform and
+    // opacity. In flight, keep the last radius while the corner on screen is
+    // still close; to()/set() write the exact one when they finish.
+    const last = st.paintedRadius;
+    if (!exact && last && el.style.borderRadius) {
+      const tolerance = Math.max(1.5, visual * 0.2);
+      if (Math.abs(last.x * sx - visual) <= tolerance && Math.abs(last.y * sy - visual) <= tolerance) {
+        st.radiusStale = true;
+        return;
+      }
+    }
     // CSS: border-radius: <horizontal> / <vertical> — screen-space corner ≈ visual px
-    el.style.borderRadius = `${visual / sx}px / ${visual / sy}px`;
+    st.paintedRadius = { x: visual / sx, y: visual / sy };
+    el.style.borderRadius = `${st.paintedRadius.x}px / ${st.paintedRadius.y}px`;
   } else {
+    st.paintedRadius = null;
     el.style.borderRadius = `${visual}px`;
   }
+  st.radiusStale = false;
   st.managed.add('borderRadius');
+}
+
+function settleRadius(el) {
+  const st = elStates.get(el);
+  if (st?.radiusStale) paintRadius(st, true);
 }
 
 /** Writer for a channel: updates shared composition state, paints once. */
@@ -404,7 +423,7 @@ export const Motion = {
     let pending = channels.length;
     const records = channels.map(ch => ({ ch, rec: slotFor(el, ch, opts.units?.[ch]) }));
     const done = new Promise(res => {
-      const settle = () => { if (--pending === 0) res(); };
+      const settle = () => { if (--pending === 0) { settleRadius(el); res(); } };
       for (const { ch, rec } of records) {
         if (!rec) { settle(); continue; }
         if (standard != null && timeScale === 1) engine.configureStandard(rec.id, standard, p);
@@ -587,6 +606,7 @@ export const Motion = {
       if (!rec) continue;
       engine.setValue(rec.id, Number(props[ch]));
     }
+    settleRadius(el);
   },
 
   /** Freeze channels at their current values (on gesture grab). */
@@ -628,6 +648,8 @@ export const Motion = {
     st.tv = {};
     st.fv = {};
     st.clip = {};
+    st.paintedRadius = null;
+    st.radiusStale = false;
   },
 
   /**
@@ -3030,6 +3052,15 @@ export const Motion = {
       this.stop(sourceVisual);
       // Fade icon face back in as we shrink (late, so chrome leaves first)
       this.set(sourceVisual, { opacity: Number(sourceVisual.style.opacity) || 0 });
+    }
+
+    // The surface may have changed size since it opened (a form that grew).
+    // At rest its box is the layout box; mid-flight keep the cached one.
+    const st = stateFor(surfaceEl);
+    if (this.value(surfaceEl, 'scaleX') === 1 && this.value(surfaceEl, 'scaleY') === 1) {
+      const box = surfaceEl.getBoundingClientRect();
+      st.layoutW = box.width;
+      st.layoutH = box.height;
     }
 
     const jobs = [];

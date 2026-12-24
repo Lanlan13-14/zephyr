@@ -186,7 +186,11 @@ test("UI127 & UI128 Contract: Topbar & Settings Sidebar LiquidBottomTabs WebGL P
   // 2. Brightened global wallpaper scrim & multi-tier translucent glass tokens (zero white blocks in modals/views/settings)
   assert.ok(specCss.includes("--z-glass-tray-bg: rgba(255, 255, 255, 0.16);"), "zephyr-terminal-spec.css must define brightened translucent tray token");
   assert.ok(specCss.includes("--z-glass-card-bg: rgba(255, 255, 255, 0.48);"), "zephyr-terminal-spec.css must define brightened translucent card token");
-  assert.ok(specCss.includes("html body.app-body #connectionModal > #connectionForm"), "#connectionForm must use translucent modal glass");
+  const modalMaterial = specCss.match(/\n(html body\.app-body \.modal-backdrop > \.connection-modal,[^{]*)\{([^}]*)\}/);
+  assert.ok(modalMaterial, "every dialog card must share one material rule");
+  assert.match(modalMaterial[1], /\.modal-backdrop > form,[\s\S]*#connectionMotionSurface/, "#connectionForm and its flying surface must share that material");
+  assert.match(modalMaterial[2], /background: color-mix\(in srgb, var\(--surface\) 96%, transparent\)/, "dialog cards stay slightly translucent");
+  assert.match(modalMaterial[2], /backdrop-filter: none !important/, "a card that scales every frame must not carry a backdrop blur");
   assert.ok(specCss.includes("html body.app-body:has(#connectionModal.show:not(.opening):not(.closing)) #connectionMotionSurface"), "#connectionMotionSurface must hide when modal is open to prevent double-layer white stacking");
 
   // 3. Terminal workspace translucency except .wterm-screen

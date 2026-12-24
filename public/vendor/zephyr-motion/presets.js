@@ -46,7 +46,9 @@ export const PRESETS = {
   // iOS SpringBoard — prefer critically damped (no bounce).
   // 对齐参考实现（iOS True Morph）：open 0.52s / close 0.42s 的"干脆退出"。
   // shape 0.42 → 视觉收敛 ~0.65s；shapeClose 0.30 → ~0.5s（关比开快 0.12s）。
-  shape:   { response: 0.42, damping: 1.0 }, // icon→app geometry (critically damped)
+  // Open: a trace of overshoot (0.5%, 2-3px on a dialog) gives the settle its iOS
+  // feel. x/y/scale share one normalised curve, so the path itself stays straight.
+  shape:   { response: 0.42, damping: 0.86 },
   // 关：临界阻尼。欠阻尼（0.88）在非等比 FLIP 上 x/y/sx/sy 各自过冲不同步 →
   // 肉眼成「上下乱弹」而不是干净的 soft settle。Apple WWDC：bounce 留给有动量的手势，
   // 按钮 dismiss 无 flick 不该 overshoot。
