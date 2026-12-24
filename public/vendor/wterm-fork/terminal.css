@@ -63,7 +63,8 @@
   contain: layout style;
 }
 
-.term-row > span {
+.term-row > span,
+.term-row > a > span {
   display: inline-block;
   height: var(--term-row-height);
   vertical-align: top;
@@ -326,9 +327,10 @@
   font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', 'Symbols Nerd Font Mono', 'Fira Code', Menlo, Consolas, monospace);
   font-variant-ligatures: contextual;
 }
-.wterm .term-row > span.term-wide {
+.wterm .term-row > span.term-wide,
+.wterm .term-row > a > span.term-wide {
   display: inline-block;
-  width: calc(2 * var(--cell-width, 1ch));
+  width: calc(2 * var(--term-cell-width, 1ch));
   overflow: hidden;
   vertical-align: top;
 }

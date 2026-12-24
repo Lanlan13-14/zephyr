@@ -118,8 +118,10 @@ function safeHyperlink(uri) {
   }
 }
 const URL_CONT_RE = /^[A-Za-z0-9/._~%&=+\-?#]+/;
+const SEPARATOR_RUN_RE = /^[-=_~#.+%&?/]{3,}/;
 const URL_START_RE = /https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)}\]]?/g;
 const URL_LOOKS_COMPLETE_RE = /(?:\/|[.](?:html?|php|aspx?|jsp|json|xml|pdf|png|jpe?g|gif|webp|svg|css|js|mjs|ts|md|txt|zip|tar|gz|tgz|bz2|xz|7z|rar|mp[34]|wav|avi|mov|webm|ico|woff2?|ttf|eot|csv|tsv|yaml|yml|toml|ini|cfg|log|sh|py|go|rs|java|c|cpp|h|rb|pl|lua))(?:[?#][^\s]*)?$/i;
+const appliedAutoLinks = /* @__PURE__ */ new WeakMap();
 function unwrapAutoLinks(row) {
   if (!row) return;
   row.querySelectorAll("a.term-auto-link").forEach((a) => {
@@ -193,6 +195,7 @@ function isUrlSoftWrapContinuation(urlSoFar, nextLine) {
   if (isShellPromptLine(next)) return false;
   if (/^\s/.test(next)) return false;
   if (!URL_CONT_RE.test(next)) return false;
+  if (SEPARATOR_RUN_RE.test(next)) return false;
   if (URL_LOOKS_COMPLETE_RE.test(urlSoFar)) {
     return /^[/?#&]/.test(next);
   }
@@ -208,8 +211,7 @@ function resolveWrappedUrl(texts, startRow, startIdx, matchLen) {
   const line = () => String(texts[r] || "");
   while (r < n) {
     const t = line();
-    const trailing = t.slice(end);
-    if (trailing && /\S/.test(trailing)) break;
+    if (t.length > end) break;
     if (r + 1 >= n) break;
     const next = String(texts[r + 1] || "");
     if (!isUrlSoftWrapContinuation(url, next)) break;
@@ -231,8 +233,7 @@ function resolveWrappedUrl(texts, startRow, startIdx, matchLen) {
 function linkifyViewport(rowEls) {
   if (!rowEls?.length) return;
   const texts = rowEls.map((el) => el?.textContent || "");
-  for (const el of rowEls) unwrapAutoLinks(el);
-  const jobs = [];
+  const jobs = rowEls.map(() => []);
   for (let r = 0; r < texts.length; r++) {
     const text = texts[r];
     if (!text) continue;
@@ -248,17 +249,21 @@ function linkifyViewport(rowEls) {
       const href = safeHyperlink(resolved.url);
       if (!href) continue;
       for (const seg of resolved.segments) {
-        jobs.push({ row: seg.row, start: seg.start, end: seg.end, href });
+        jobs[seg.row].push({ start: seg.start, end: seg.end, href });
       }
       URL_START_RE.lastIndex = m.index + matchLen;
     }
   }
-  jobs.sort((a, b) => b.row - a.row || b.start - a.start);
-  for (const job of jobs) {
-    const el = rowEls[job.row];
-    if (!el) continue;
-    wrapTextRangeInRow(el, job.start, job.end, job.href);
-  }
+  rowEls.forEach((el, r) => {
+    if (!el) return;
+    const key = jobs[r].map((job) => `${job.start}:${job.end}:${job.href}`).join("\n");
+    const applied = appliedAutoLinks.get(el);
+    if (key === (applied ?? "") && (!key || el.querySelector("a.term-auto-link"))) return;
+    if (applied) unwrapAutoLinks(el);
+    jobs[r].sort((a, b) => b.start - a.start);
+    for (const job of jobs[r]) wrapTextRangeInRow(el, job.start, job.end, job.href);
+    appliedAutoLinks.set(el, key);
+  });
 }
 function linkifyRow(row) {
   if (!row) return;
@@ -388,8 +393,11 @@ class Renderer {
     __publicField(this, "rowSignatures", []);
     __publicField(this, "prevCursorRow", -1);
     __publicField(this, "prevCursorCol", -1);
-    __publicField(this, "prevContainerBg", "");
-    __publicField(this, "prevRowBg", []);
+    /** Background currently painted on each row element. Keyed by element, not by
+     *  row index: scroll recycling moves elements between indices, and an
+     *  index-keyed cache then reports "already clear" for a row that still
+     *  carries its old colour. */
+    __publicField(this, "_paintedRowBg", /* @__PURE__ */ new WeakMap());
     /** Decoupled cursor overlay element (P1-2). The cursor is rendered as an
      *  absolutely-positioned element layered above the row content, so moving
      *  the cursor never forces a row rebuild. */
@@ -427,7 +435,6 @@ class Renderer {
   }
   invalidateAll() {
     this.rowSignatures = this.rowSignatures.map(() => null);
-    this.prevRowBg.fill("");
     for (const el of this._scrollbackRowEls) el.remove();
     this._scrollbackRowEls = [];
     this._renderedScrollbackCount = 0;
@@ -441,7 +448,6 @@ class Renderer {
     if (remoteHistory) this.container.appendChild(remoteHistory);
     this.rowEls = [];
     this.rowSignatures = [];
-    this.prevRowBg = [];
     this._scrollbackRowEls = [];
     this._renderedScrollbackCount = 0;
     this._graphicsLayer = null;
@@ -463,7 +469,7 @@ class Renderer {
     this.prevCursorRow = -1;
     this.prevCursorCol = -1;
   }
-  _buildRowContent(rowEl, getCell, lineLen, rowIndex, getHyperlink, getGrapheme, screenReverse) {
+  _buildRowContent(rowEl, getCell, lineLen, getHyperlink, getGrapheme, screenReverse) {
     let html = "";
     let runStyle = "";
     let runText = "";
@@ -525,6 +531,7 @@ class Renderer {
     }
     flushRun(this.cols);
     rowEl.innerHTML = html;
+    appliedAutoLinks.delete(rowEl);
     let bgCss = "";
     if (lineLen >= this.cols && this.cols > 0) {
       const lastCell = getCell(this.cols - 1);
@@ -537,23 +544,16 @@ class Renderer {
       }
       bgCss = cellBgCSS(bgIdx, bgR) || "";
     }
-    const boxShadow = bgCss ? `0 1px 0 ${bgCss}` : "";
-    if (rowIndex >= 0) {
-      if (bgCss !== (this.prevRowBg[rowIndex] ?? "")) {
-        rowEl.style.background = bgCss;
-        rowEl.style.boxShadow = boxShadow;
-        this.prevRowBg[rowIndex] = bgCss;
-      }
-    } else {
+    if (bgCss !== (this._paintedRowBg.get(rowEl) ?? "")) {
       rowEl.style.background = bgCss;
-      rowEl.style.boxShadow = boxShadow;
+      this._paintedRowBg.set(rowEl, bgCss);
     }
   }
   _buildScrollbackRowEl(core, sbOffset) {
     const rowEl = document.createElement("div");
     rowEl.className = "term-row term-scrollback-row";
     const lineLen = core.getScrollbackLineLen(sbOffset);
-    this._buildRowContent(rowEl, (col) => core.getScrollbackCell(sbOffset, col), lineLen, -1, (id) => core.getHyperlink(id), (char) => core.getGrapheme(char), this.screenReverse);
+    this._buildRowContent(rowEl, (col) => core.getScrollbackCell(sbOffset, col), lineLen, (id) => core.getHyperlink(id), (char) => core.getGrapheme(char), this.screenReverse);
     return rowEl;
   }
   syncScrollback(core) {
@@ -717,10 +717,6 @@ class Renderer {
           this.container.appendChild(el);
         }
       }
-      if (this.prevRowBg.length === this.rows) {
-        const movedBg = this.prevRowBg.splice(0, d);
-        this.prevRowBg.push(...movedBg.map(() => ""));
-      }
     } else {
       const n = -d;
       const movedEls = this.rowEls.splice(this.rows - n, n);
@@ -729,10 +725,6 @@ class Renderer {
       this.rowEls.unshift(...movedEls);
       const ref = this.rowEls[n] || cursorEl || this.container.firstChild;
       for (let i = 0; i < n; i++) this.container.insertBefore(this.rowEls[i], ref);
-      if (this.prevRowBg.length === this.rows) {
-        const movedBg = this.prevRowBg.splice(this.rows - n, n);
-        this.prevRowBg.unshift(...movedBg.map(() => ""));
-      }
     }
     return false;
   }
@@ -752,7 +744,6 @@ class Renderer {
       this._scrollbackRowEls = [];
       this._renderedScrollbackCount = 0;
       this.rowSignatures = this.rowSignatures.map(() => null);
-      this.prevRowBg.fill("");
     }
     const xtermViewport = core.kind === "xterm" || core.virtualViewport === true;
     if (!xtermViewport) {
@@ -762,9 +753,11 @@ class Renderer {
       this._scrollbackRowEls = [];
       this._renderedScrollbackCount = 0;
     }
+    let viewportChanged = resized || screenReverseChanged;
     if (!resized && !screenReverseChanged && xtermViewport && typeof core.consumeViewportScrollDelta === "function") {
       const scrollDelta = core.consumeViewportScrollDelta() | 0;
       if (scrollDelta) {
+        viewportChanged = true;
         const full = this._recycleRowsForScroll(scrollDelta);
         if (full) this.rowSignatures = this.rowSignatures.map(() => null);
       }
@@ -803,11 +796,11 @@ class Renderer {
       if (allMatch) {
         continue;
       }
+      viewportChanged = true;
       this._buildRowContent(
         this.rowEls[r],
         (col) => cellAt(r, col),
         this.cols,
-        r,
         (id) => core.getHyperlink(id),
         (char) => core.getGrapheme(char),
         this.screenReverse
@@ -836,27 +829,12 @@ class Renderer {
     this.prevCursorRow = paintCursor.row;
     this.prevCursorCol = paintCursor.col;
     this.cursorVisible = !!paintCursor.visible;
-    const lastRowDirty = resized || core.isDirtyRow(this.rows - 1);
-    if (lastRowDirty) {
-      const bottomRight = core.getCell(this.rows - 1, this.cols - 1);
-      let gridBgIdx = bottomRight.bg;
-      let gridBgRgb = bottomRight.bgRgb;
-      if (bottomRight.flags & FLAG_REVERSE) {
-        gridBgIdx = bottomRight.fg;
-        gridBgRgb = bottomRight.fgRgb;
-        if (gridBgRgb === void 0 && gridBgIdx === DEFAULT_COLOR)
-          gridBgIdx = 7;
-      }
-      const containerBg = cellBgCSS(gridBgIdx, gridBgRgb) || "";
-      if (containerBg !== this.prevContainerBg) {
-        this.container.style.background = containerBg;
-        this.prevContainerBg = containerBg;
-      }
-    }
     this._syncGraphics(core);
-    try {
-      linkifyViewport(this.rowEls);
-    } catch {
+    if (viewportChanged) {
+      try {
+        linkifyViewport(this.rowEls);
+      } catch {
+      }
     }
     core.clearDirty();
   }

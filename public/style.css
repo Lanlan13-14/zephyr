@@ -15797,11 +15797,17 @@ body.terminal-mode .main-nav:not(.terminal-shelf-settled) ~ .app-main .terminal-
     tab-size: 8;
 }
 
+/* Links stay unmarked until hovered. A permanent dotted underline across
+   streaming output reads as leftover dashed lines. */
 .term-hyperlink {
   color: inherit;
-  text-decoration: underline dotted;
-  text-underline-offset: 2px;
+  text-decoration: none;
   cursor: pointer;
+}
+.term-hyperlink:hover,
+.term-hyperlink:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* ── AUTHORITATIVE MOBILE SSH SURFACE (kb-flow1 / Termux model) ─────────

@@ -522,18 +522,17 @@ export class XtermBridge implements TerminalCore {
   private _noteViewportScroll(delta: number): void {
     const d = Math.trunc(Number(delta) || 0);
     if (!d) return;
-    // onScroll/onRender can synchronously mark the viewport dirty before a
-    // bridge-owned scroll method regains control. This method is the final
-    // authority: clear that stale full-dirty state and mark only incoming rows.
-    this._dirty.fill(0);
-    this._allDirty = false;
     const rows = this._rows | 0;
     this._pendingScrollDelta = (this._pendingScrollDelta | 0) + d;
+    // Output parsed since the last paint is still pending. Dropping its dirty
+    // state here would leave the old text of every non-edge row on screen. The
+    // renderer diffs cell signatures, so keeping it costs no extra rebuilds.
+    if (this._allDirty) return;
+    this._dirty.fill(0);
     if (Math.abs(this._pendingScrollDelta) >= Math.max(1, rows)) {
       this.markAllDirty();
       return;
     }
-    this._allDirty = false;
     if (d > 0) {
       const start = Math.max(0, rows - Math.abs(this._pendingScrollDelta));
       for (let r = start; r < rows; r++) this._dirty[r] = 1;
@@ -562,11 +561,6 @@ export class XtermBridge implements TerminalCore {
     }
     const after = this.getViewportY();
     if (after !== before) {
-      // Drop stale write dirty flags before declaring only the recycled edge.
-      // Otherwise one old full-dirty frame rebuilds rows after DOM recycle and
-      // can make scrollToBottom appear not to restore the live viewport.
-      this._dirty.fill(0);
-      this._allDirty = false;
       this._noteViewportScroll(after - before);
     }
   }
@@ -589,11 +583,7 @@ export class XtermBridge implements TerminalCore {
     const after = this.getViewportY();
     if (after !== before) {
       if (Math.abs(after - before) >= (this._rows | 0)) this.markAllDirty();
-      else {
-        this._dirty.fill(0);
-        this._allDirty = false;
-        this._noteViewportScroll(after - before);
-      }
+      else this._noteViewportScroll(after - before);
     }
   }
 
@@ -613,11 +603,7 @@ export class XtermBridge implements TerminalCore {
     const after = this.getViewportY();
     if (after !== before) {
       if (Math.abs(after - before) >= (this._rows | 0)) this.markAllDirty();
-      else {
-        this._dirty.fill(0);
-        this._allDirty = false;
-        this._noteViewportScroll(after - before);
-      }
+      else this._noteViewportScroll(after - before);
     }
   }
 
@@ -640,11 +626,7 @@ export class XtermBridge implements TerminalCore {
     const after = this.getViewportY();
     if (after !== before) {
       if (Math.abs(after - before) >= (this._rows | 0)) this.markAllDirty();
-      else {
-        this._dirty.fill(0);
-        this._allDirty = false;
-        this._noteViewportScroll(after - before);
-      }
+      else this._noteViewportScroll(after - before);
     }
   }
  

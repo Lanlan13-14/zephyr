@@ -130,10 +130,15 @@ function safeHyperlink(uri: string | null): string | null {
  * `root@zephyr-ssh:~#` must NOT be glued onto the previous URL.
  */
 const URL_CONT_RE = /^[A-Za-z0-9/._~%&=+\-?#]+/;
+/** Rules such as "-----" or "=====" that scripts print under a URL. */
+const SEPARATOR_RUN_RE = /^[-=_~#.+%&?/]{3,}/;
 /** Start of a URL on a row (scheme required). */
 const URL_START_RE = /https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)}\]]?/g;
 /** URL that already ends like a finished resource (file/query/hash). */
 const URL_LOOKS_COMPLETE_RE = /(?:\/|[.](?:html?|php|aspx?|jsp|json|xml|pdf|png|jpe?g|gif|webp|svg|css|js|mjs|ts|md|txt|zip|tar|gz|tgz|bz2|xz|7z|rar|mp[34]|wav|avi|mov|webm|ico|woff2?|ttf|eot|csv|tsv|yaml|yml|toml|ini|cfg|log|sh|py|go|rs|java|c|cpp|h|rb|pl|lua))(?:[?#][^\s]*)?$/i;
+
+/** Auto-links currently wrapped in each row; dropped when the row is rebuilt. */
+const appliedAutoLinks = new WeakMap<Element, string>();
 
 function unwrapAutoLinks(row) {
   if (!row) return;
@@ -234,6 +239,7 @@ function isUrlSoftWrapContinuation(urlSoFar, nextLine) {
   if (/^\s/.test(next)) return false;
   // Must start with path/query-ish characters.
   if (!URL_CONT_RE.test(next)) return false;
+  if (SEPARATOR_RUN_RE.test(next)) return false;
   // Finished resource (.html, .json, /…) — only continue for query/hash/path slash.
   if (URL_LOOKS_COMPLETE_RE.test(urlSoFar)) {
     return /^[/?#&]/.test(next);
@@ -258,9 +264,10 @@ export function resolveWrappedUrl(texts, startRow, startIdx, matchLen) {
   // Extend only when this row ends mid-URL (soft wrap) AND next row is path tail.
   while (r < n) {
     const t = line();
-    const trailing = t.slice(end);
-    // Non-empty non-space after match on this row → URL finished mid-line.
-    if (trailing && /\S/.test(trailing)) break;
+    // Painted rows are padded to the full width, so a URL only soft-wraps when
+    // it reaches the last column. Anything after it, padding included, means
+    // the URL ended here and the next row is unrelated output.
+    if (t.length > end) break;
     if (r + 1 >= n) break;
     const next = String(texts[r + 1] || "");
     if (!isUrlSoftWrapContinuation(url, next)) break;
@@ -287,12 +294,10 @@ export function resolveWrappedUrl(texts, startRow, startIdx, matchLen) {
 export function linkifyViewport(rowEls) {
   if (!rowEls?.length) return;
   const texts = rowEls.map((el) => el?.textContent || "");
-  // Drop previous auto-links so scroll/recycle can re-bind full hrefs.
-  for (const el of rowEls) unwrapAutoLinks(el);
 
-  // Collect jobs first (wrap mutates DOM / textContent). Process bottom-up per row.
-  /** @type {{ row: number, start: number, end: number, href: string }[]} */
-  const jobs = [];
+  // Collect jobs first (wrap mutates DOM / textContent).
+  /** @type {{ start: number, end: number, href: string }[][]} */
+  const jobs = rowEls.map(() => []);
   for (let r = 0; r < texts.length; r++) {
     const text = texts[r];
     if (!text) continue;
@@ -310,19 +315,25 @@ export function linkifyViewport(rowEls) {
       const href = safeHyperlink(resolved.url);
       if (!href) continue;
       for (const seg of resolved.segments) {
-        jobs.push({ row: seg.row, start: seg.start, end: seg.end, href });
+        jobs[seg.row].push({ start: seg.start, end: seg.end, href });
       }
       // Advance past this match on the start row only; continuations have no scheme.
       URL_START_RE.lastIndex = m.index + matchLen;
     }
   }
-  // Apply from bottom rows / right ranges so offsets stay stable within a row.
-  jobs.sort((a, b) => (b.row - a.row) || (b.start - a.start));
-  for (const job of jobs) {
-    const el = rowEls[job.row];
-    if (!el) continue;
-    wrapTextRangeInRow(el, job.start, job.end, job.href);
-  }
+  rowEls.forEach((el, r) => {
+    if (!el) return;
+    // Rows whose links did not change keep their DOM: re-wrapping every row on
+    // every frame repaints the whole grid while output is streaming.
+    const key = jobs[r].map((job) => `${job.start}:${job.end}:${job.href}`).join("\n");
+    const applied = appliedAutoLinks.get(el);
+    if (key === (applied ?? "") && (!key || el.querySelector("a.term-auto-link"))) return;
+    if (applied) unwrapAutoLinks(el);
+    // Right to left, so offsets stay stable within the row.
+    jobs[r].sort((a, b) => b.start - a.start);
+    for (const job of jobs[r]) wrapTextRangeInRow(el, job.start, job.end, job.href);
+    appliedAutoLinks.set(el, key);
+  });
 }
 
 /** @deprecated single-row; use linkifyViewport after paint */
@@ -463,8 +474,11 @@ export class Renderer {
   private rowSignatures: (string[] | null)[] = [];
   private prevCursorRow = -1;
   private prevCursorCol = -1;
-  private prevContainerBg = "";
-  private prevRowBg: string[] = [];
+  /** Background currently painted on each row element. Keyed by element, not by
+   *  row index: scroll recycling moves elements between indices, and an
+   *  index-keyed cache then reports "already clear" for a row that still
+   *  carries its old colour. */
+  private _paintedRowBg = new WeakMap<HTMLElement, string>();
 
   /** Decoupled cursor overlay element (P1-2). The cursor is rendered as an
    *  absolutely-positioned element layered above the row content, so moving
@@ -509,7 +523,6 @@ export class Renderer {
 
   invalidateAll(): void {
     this.rowSignatures = this.rowSignatures.map(() => null);
-    this.prevRowBg.fill("");
     for (const el of this._scrollbackRowEls) el.remove();
     this._scrollbackRowEls = [];
     this._renderedScrollbackCount = 0;
@@ -527,7 +540,6 @@ export class Renderer {
     if (remoteHistory) this.container.appendChild(remoteHistory);
     this.rowEls = [];
     this.rowSignatures = [];
-    this.prevRowBg = [];
     this._scrollbackRowEls = [];
     this._renderedScrollbackCount = 0;
     this._graphicsLayer = null;
@@ -566,7 +578,6 @@ export class Renderer {
       linkId?: number;
     },
     lineLen: number,
-    rowIndex: number,
     getHyperlink: (id: number) => string | null,
     getGrapheme: (char: number) => string | null,
     screenReverse: boolean,
@@ -649,6 +660,7 @@ export class Renderer {
     flushRun(this.cols);
 
     rowEl.innerHTML = html;
+    appliedAutoLinks.delete(rowEl);
 
     let bgCss = "";
     if (lineLen >= this.cols && this.cols > 0) {
@@ -662,16 +674,12 @@ export class Renderer {
       }
       bgCss = cellBgCSS(bgIdx, bgR) || "";
     }
-    const boxShadow = bgCss ? `0 1px 0 ${bgCss}` : "";
-    if (rowIndex >= 0) {
-      if (bgCss !== (this.prevRowBg[rowIndex] ?? "")) {
-        rowEl.style.background = bgCss;
-        rowEl.style.boxShadow = boxShadow;
-        this.prevRowBg[rowIndex] = bgCss;
-      }
-    } else {
+    // Row height is snapped to whole device pixels (see WTerm._measureCharSize),
+    // so neighbouring rows meet exactly. Do not bridge rows with a shadow: it
+    // spills 1px into the next row and shows up as a broken horizontal line.
+    if (bgCss !== (this._paintedRowBg.get(rowEl) ?? "")) {
       rowEl.style.background = bgCss;
-      rowEl.style.boxShadow = boxShadow;
+      this._paintedRowBg.set(rowEl, bgCss);
     }
   }
 
@@ -683,7 +691,7 @@ export class Renderer {
     rowEl.className = "term-row term-scrollback-row";
     const lineLen = core.getScrollbackLineLen(sbOffset);
 
-    this._buildRowContent(rowEl, (col) => core.getScrollbackCell(sbOffset, col), lineLen, -1, (id) => core.getHyperlink(id), (char) => core.getGrapheme(char), this.screenReverse);
+    this._buildRowContent(rowEl, (col) => core.getScrollbackCell(sbOffset, col), lineLen, (id) => core.getHyperlink(id), (char) => core.getGrapheme(char), this.screenReverse);
     return rowEl;
   }
 
@@ -877,10 +885,6 @@ export class Renderer {
           this.container.appendChild(el);
         }
       }
-      if (this.prevRowBg.length === this.rows) {
-        const movedBg = this.prevRowBg.splice(0, d);
-        this.prevRowBg.push(...movedBg.map(() => ""));
-      }
     } else {
       const n = -d;
       const movedEls = this.rowEls.splice(this.rows - n, n);
@@ -889,10 +893,6 @@ export class Renderer {
       this.rowEls.unshift(...movedEls);
       const ref = this.rowEls[n] || cursorEl || this.container.firstChild;
       for (let i = 0; i < n; i++) this.container.insertBefore(this.rowEls[i], ref);
-      if (this.prevRowBg.length === this.rows) {
-        const movedBg = this.prevRowBg.splice(this.rows - n, n);
-        this.prevRowBg.unshift(...movedBg.map(() => ""));
-      }
     }
     return false;
   }
@@ -915,7 +915,6 @@ export class Renderer {
       this._scrollbackRowEls = [];
       this._renderedScrollbackCount = 0;
       this.rowSignatures = this.rowSignatures.map(() => null);
-      this.prevRowBg.fill("");
     }
 
     // xterm-owned viewport: paint only the current ydisp window (rows×cols).
@@ -931,6 +930,9 @@ export class Renderer {
       this._renderedScrollbackCount = 0;
     }
 
+    // Set when any row's DOM changed in this frame; links depend on it.
+    let viewportChanged = resized || screenReverseChanged;
+
     // History scroll: recycle shared rows before dirty paint (only edge rebuilds).
     if (
       !resized &&
@@ -940,6 +942,7 @@ export class Renderer {
     ) {
       const scrollDelta = (core as { consumeViewportScrollDelta: () => number }).consumeViewportScrollDelta() | 0;
       if (scrollDelta) {
+        viewportChanged = true;
         const full = this._recycleRowsForScroll(scrollDelta);
         if (full) this.rowSignatures = this.rowSignatures.map(() => null);
       }
@@ -1002,11 +1005,11 @@ export class Renderer {
         continue;
       }
 
+      viewportChanged = true;
       this._buildRowContent(
         this.rowEls[r],
         (col) => cellAt(r, col),
         this.cols,
-        r,
         (id) => core.getHyperlink(id),
         (char) => core.getGrapheme(char),
         this.screenReverse,
@@ -1044,27 +1047,11 @@ export class Renderer {
     // hidden cursor cache survive a later scroll back into the live viewport.
     this.cursorVisible = !!paintCursor.visible;
  
-    const lastRowDirty = resized || core.isDirtyRow(this.rows - 1);
-    if (lastRowDirty) {
-      const bottomRight = core.getCell(this.rows - 1, this.cols - 1);
-      let gridBgIdx = bottomRight.bg;
-      let gridBgRgb = bottomRight.bgRgb;
-      if (bottomRight.flags & FLAG_REVERSE) {
-        gridBgIdx = bottomRight.fg;
-        gridBgRgb = bottomRight.fgRgb;
-        if (gridBgRgb === undefined && gridBgIdx === DEFAULT_COLOR)
-          gridBgIdx = 7;
-      }
-      const containerBg = cellBgCSS(gridBgIdx, gridBgRgb) || "";
-      if (containerBg !== this.prevContainerBg) {
-        this.container.style.background = containerBg;
-        this.prevContainerBg = containerBg;
-      }
-    }
-
     this._syncGraphics(core);
     // One href is shared by every visual segment of a soft-wrapped URL.
-    try { linkifyViewport(this.rowEls); } catch {}
+    if (viewportChanged) {
+      try { linkifyViewport(this.rowEls); } catch {}
+    }
     core.clearDirty();
   }
 }
