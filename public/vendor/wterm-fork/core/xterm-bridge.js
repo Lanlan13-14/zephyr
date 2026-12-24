@@ -690,15 +690,14 @@ class XtermBridge {
   _noteViewportScroll(delta) {
     const d = Math.trunc(Number(delta) || 0);
     if (!d) return;
-    this._dirty.fill(0);
-    this._allDirty = false;
     const rows = this._rows | 0;
     this._pendingScrollDelta = (this._pendingScrollDelta | 0) + d;
+    if (this._allDirty) return;
+    this._dirty.fill(0);
     if (Math.abs(this._pendingScrollDelta) >= Math.max(1, rows)) {
       this.markAllDirty();
       return;
     }
-    this._allDirty = false;
     if (d > 0) {
       const start = Math.max(0, rows - Math.abs(this._pendingScrollDelta));
       for (let r = start; r < rows; r++) this._dirty[r] = 1;
@@ -725,8 +724,6 @@ class XtermBridge {
     }
     const after = this.getViewportY();
     if (after !== before) {
-      this._dirty.fill(0);
-      this._allDirty = false;
       this._noteViewportScroll(after - before);
     }
   }
@@ -748,11 +745,7 @@ class XtermBridge {
     const after = this.getViewportY();
     if (after !== before) {
       if (Math.abs(after - before) >= (this._rows | 0)) this.markAllDirty();
-      else {
-        this._dirty.fill(0);
-        this._allDirty = false;
-        this._noteViewportScroll(after - before);
-      }
+      else this._noteViewportScroll(after - before);
     }
   }
   scrollToTop() {
@@ -771,11 +764,7 @@ class XtermBridge {
     const after = this.getViewportY();
     if (after !== before) {
       if (Math.abs(after - before) >= (this._rows | 0)) this.markAllDirty();
-      else {
-        this._dirty.fill(0);
-        this._allDirty = false;
-        this._noteViewportScroll(after - before);
-      }
+      else this._noteViewportScroll(after - before);
     }
   }
   /** Absolute buffer line index → ydisp. */
@@ -797,11 +786,7 @@ class XtermBridge {
     const after = this.getViewportY();
     if (after !== before) {
       if (Math.abs(after - before) >= (this._rows | 0)) this.markAllDirty();
-      else {
-        this._dirty.fill(0);
-        this._allDirty = false;
-        this._noteViewportScroll(after - before);
-      }
+      else this._noteViewportScroll(after - before);
     }
   }
   getCell(row, col) {

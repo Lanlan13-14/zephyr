@@ -34,6 +34,8 @@ test('motion opt-in set covers dashboard filters + settings/appearance/terminal 
     const expected = [
         'protocolFilter', 'tagFilter', 'sortSelect',
         'captchaProvider',
+        // 个性化 → 界面布局
+        'navPositionSelect', 'startupViewSelect', 'uiScaleSelect', 'terminalFontSizeSelect',
         'colorSchemeSelect', 'themeModeSelect', 'terminalBgSource', 'terminalBgFit',
         'terminalMaxWindows', 'terminalSmartbarOrder', 'terminalShortcutPlatform',
         'aiDefaultProvider', 'aiProviderType', 'aiProviderApiMode', 'aiProviderReasoningEffort',

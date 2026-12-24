@@ -73,6 +73,7 @@ class WTerm {
     __publicField(this, "_rowHeight", 0);
     __publicField(this, "_charWidth", 0);
     __publicField(this, "_metricsMeasuredAt", 0);
+    __publicField(this, "_metricsDpr", 0);
     /** After first paint, remeasure from a live cell once (probe may drift). */
     __publicField(this, "_liveMetricsSynced", false);
     __publicField(this, "_onClickFocus");
@@ -115,6 +116,18 @@ class WTerm {
         this._wheelAccum = 0;
       }
       this._shouldScrollToBottom = this._isScrolledToBottom();
+      this._scheduleRender();
+    });
+    /**
+     * Re-measure when the device pixel ratio changes (browser zoom, or the window
+     * moving to another monitor). The element's CSS size may stay the same, so
+     * ResizeObserver does not see it.
+     */
+    __publicField(this, "_dprQuery", null);
+    __publicField(this, "_onDprChange", () => {
+      this._watchDpr();
+      this.refreshCellMetrics();
+      if (!this.autoResize) this._lockHeight();
       this._scheduleRender();
     });
     this.element = element;
@@ -205,6 +218,7 @@ class WTerm {
         });
       }
       this._initialRender();
+      this._watchDpr();
     } catch (err) {
       this.destroy();
       throw new Error(
@@ -357,6 +371,7 @@ class WTerm {
       this._charWidth = measured.charWidth;
       this._rowHeight = measured.rowHeight;
       this._metricsMeasuredAt = performance.now();
+      this._metricsDpr = window.devicePixelRatio || 0;
       if (changed && this._liveMetricsSynced) {
         this._liveMetricsSynced = false;
       }
@@ -523,6 +538,9 @@ class WTerm {
   _doRender() {
     if (!this.bridge || !this.renderer) return;
     if (this.bridge.syncOutput()) return;
+    if (this._metricsDpr && this._metricsDpr !== window.devicePixelRatio) {
+      this.refreshCellMetrics();
+    }
     let dirtyCount = 0;
     const t0 = this.debug ? performance.now() : 0;
     if (this.debug) {
@@ -594,44 +612,52 @@ class WTerm {
     this.element.style.height = `${gridHeight + extra}px`;
   }
   /**
-   * Measure one monospaced cell using a real .term-row > span probe inside the
-   * live grid, so font-family/size/line-height match painted rows.
-   * Does NOT write CSS vars — callers (refreshCellMetrics) own that.
+   * Measure one monospaced cell. Does NOT write CSS vars — callers
+   * (refreshCellMetrics) own that.
    *
-   * Prefer measuring a painted grid cell (Range over one glyph) when rows
-   * already exist — that is the ground truth the cursor must match. Fall back
-   * to a 64× space probe (spaces never form ligatures and match mono advance
-   * even when the first font in the stack is missing and a proportional face
-   * is briefly used for letter glyphs like "W").
+   * Width prefers a painted ASCII run in the live grid, which is the ground
+   * truth the cursor must match, and falls back to a 64× space probe. Wide
+   * (CJK/emoji) glyphs are skipped: they advance two cells.
    */
   _measureCharSize() {
+    const charWidth = this._measureLiveCharWidth() || this._probeCharWidth();
+    if (!(charWidth > 0)) return null;
+    return { charWidth, rowHeight: this._computeRowHeight() };
+  }
+  /**
+   * Row height comes from the font, never from a painted row: rows are sized by
+   * --term-row-height, which this value is written to, so reading them back
+   * froze the grid at its first height and larger fonts overlapped.
+   * Snapped to whole device pixels so rows stay seamless at 125%/150% scaling.
+   */
+  _computeRowHeight() {
+    const cs = getComputedStyle(this.element);
+    const fontSize = parseFloat(cs.fontSize) || 14;
+    const lineHeight = parseFloat(cs.lineHeight) || fontSize * 1.2;
+    const dpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+    return Math.max(1, Math.round(lineHeight * dpr)) / dpr;
+  }
+  _measureLiveCharWidth() {
     try {
-      const liveRow = this._container.querySelector(
-        ".term-row > span, .term-row"
+      const spans = this._container.querySelectorAll(
+        ".term-row > span:not(.term-wide):not(.term-block)"
       );
-      if (liveRow) {
-        const rowEl = liveRow.classList?.contains("term-row") ? liveRow : liveRow.parentElement;
-        const span = liveRow.tagName === "SPAN" ? liveRow : liveRow.querySelector("span");
-        const text = span?.firstChild;
-        if (text && text.nodeType === Node.TEXT_NODE && (text.textContent || "").length > 0) {
-          const range = document.createRange();
-          range.setStart(text, 0);
-          range.setEnd(text, 1);
-          const cellRect = range.getBoundingClientRect();
-          const rowRect2 = (rowEl || liveRow).getBoundingClientRect();
-          if (cellRect.width > 0 && rowRect2.height > 0) {
-            return { charWidth: cellRect.width, rowHeight: rowRect2.height };
-          }
-        }
-        if (rowEl) {
-          const rowRect2 = rowEl.getBoundingClientRect();
-          if (rowRect2.height > 0 && this._charWidth > 0) {
-            return { charWidth: this._charWidth, rowHeight: rowRect2.height };
-          }
-        }
+      for (let i = 0; i < spans.length && i < 24; i++) {
+        const text = spans[i].firstChild;
+        if (!text || text.nodeType !== Node.TEXT_NODE) continue;
+        const run = /^[\x20-\x7e]+/.exec(text.textContent || "")?.[0].length || 0;
+        if (run < 4) continue;
+        const range = document.createRange();
+        range.setStart(text, 0);
+        range.setEnd(text, run);
+        const width = range.getBoundingClientRect().width;
+        if (width > 0) return width / run;
       }
     } catch {
     }
+    return 0;
+  }
+  _probeCharWidth() {
     const row = document.createElement("div");
     row.className = "term-row";
     row.style.visibility = "hidden";
@@ -648,13 +674,16 @@ class WTerm {
     probe.style.fontSize = getComputedStyle(this.element).fontSize;
     row.appendChild(probe);
     this._container.appendChild(row);
-    const spanRect = probe.getBoundingClientRect();
-    const rowRect = row.getBoundingClientRect();
+    const width = probe.getBoundingClientRect().width;
     row.remove();
-    const charWidth = spanRect.width > 0 ? spanRect.width / 64 : 0;
-    const rowHeight = rowRect.height > 0 ? rowRect.height : spanRect.height;
-    if (charWidth === 0 || rowHeight === 0) return null;
-    return { charWidth, rowHeight };
+    return width > 0 ? width / 64 : 0;
+  }
+  _watchDpr() {
+    this._dprQuery?.removeEventListener?.("change", this._onDprChange);
+    this._dprQuery = null;
+    if (this._destroyed || typeof window.matchMedia !== "function") return;
+    this._dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    this._dprQuery.addEventListener?.("change", this._onDprChange);
   }
   _setupResizeObserver() {
     const initial = this.refreshCellMetrics();
@@ -771,6 +800,8 @@ class WTerm {
     if (this._renderTimer != null) clearTimeout(this._renderTimer);
     if (this.rafId != null) cancelAnimationFrame(this.rafId);
     if (this.resizeObserver) this.resizeObserver.disconnect();
+    this._dprQuery?.removeEventListener?.("change", this._onDprChange);
+    this._dprQuery = null;
     if (this.input) this.input.destroy();
     this.element.removeEventListener("click", this._onClickFocus);
     this.element.removeEventListener("wheel", this._onVirtualWheel);

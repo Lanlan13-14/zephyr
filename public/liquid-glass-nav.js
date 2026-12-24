@@ -330,6 +330,33 @@
     });
   }
 
+  /* Per-instance override: keep a bar's lens inside the bar and on its label. */
+  function constrainLens(renderer, group) {
+    var draw = renderer.renderGlassElement;
+    renderer.renderGlassElement = function (el, st, curFbo, curTex, otherFbo, otherTex, rect) {
+      if (el.id === group + '-indicator') {
+        var Layout = window.LiquidGlassTabLayout;
+        var container = this.buttonConfigs.find(function (item) { return item.id === group + '-container'; });
+        if (Layout && container) {
+          var fit = Layout.constrainNavIndicator(el, container, this.toggleStates.get(group), this.dpr);
+          el = Object.assign({}, el, {
+            elementScaleX: (el.elementScaleX == null ? 1 : el.elementScaleX) * fit.scaleX,
+            elementScaleY: (el.elementScaleY == null ? 1 : el.elementScaleY) * fit.scaleY,
+          });
+          rect = Object.assign({}, rect, { x: rect.x + fit.dx, y: rect.y + fit.dy });
+        }
+      }
+      return draw.call(this, el, st, curFbo, curTex, otherFbo, otherTex, rect);
+    };
+  }
+
+  /* Follow the pointer exactly: the lens centre moves as far as the pointer did,
+   * whatever the width of the cells it crosses. */
+  function dragLens(renderer, group, startIndex, offsets, distance) {
+    var fraction = window.LiquidGlassTabLayout.fractionFromOffset(offsets, offsets[startIndex] + distance);
+    renderer.dragTab(group, startIndex, fraction, startIndex, 1, offsets.length);
+  }
+
   /* ========================================================================
    * 1. Topbar Horizontal Liquid Glass Bottom Tabs (.main-nav .nav-tabs)
    * ======================================================================== */
@@ -376,47 +403,50 @@
     var lastLayoutKey = '';
     var lastSizeKey = '';
     var lastBgKey = '';
-    var lastTerminal = document.body.classList.contains('terminal-mode');
 
-    // A queued renderer frame must measure the current DOM before drawing. A
-    // resize rAF/RO can otherwise run after an already queued spring render.
-    // No captured rectangles, animation cancellation, or shared prototype patch.
+    // A queued renderer frame must match the current DOM before drawing: a resize
+    // rAF/RO can otherwise run after an already queued spring render. Two rect
+    // reads are enough to notice that; the full measurement only runs when the
+    // bar moved or an observer reported a change.
     var renderTopNav = renderer.render;
     var requestTopRender = renderer.requestRender;
     var syncingFrame = false;
+    var layoutStale = true;
+    var lastFrameKey = '';
+    function frameKey() {
+      var bar = navTabs.getBoundingClientRect();
+      var own = canvas.getBoundingClientRect();
+      return [bar.left, bar.top, bar.width, bar.height, own.left, own.top, own.width, nav.clientWidth, window.devicePixelRatio].join();
+    }
     renderer.requestRender = function () {
       if (syncingFrame) { this.needsRedraw = true; return; }
       return requestTopRender.apply(this, arguments);
     };
     renderer.render = function () {
-      syncingFrame = true;
-      try { layout(false); } finally { syncingFrame = false; }
+      if (layoutStale || frameKey() !== lastFrameKey) {
+        syncingFrame = true;
+        try { layout(false); } finally { syncingFrame = false; }
+      }
       return renderTopNav.apply(this, arguments);
     };
-    var renderTopGlass = renderer.renderGlassElement;
-    renderer.renderGlassElement = function (el, st, curFbo, curTex, otherFbo, otherTex, rect) {
-      if (el.id === GROUP + '-indicator') {
-        var Layout = window.LiquidGlassTabLayout;
-        var container = this.buttonConfigs.find(function (item) { return item.id === GROUP + '-container'; });
-        if (Layout && container) {
-          var fit = Layout.constrainNavIndicator(el, container, this.toggleStates.get(GROUP), this.dpr);
-          el = Object.assign({}, el, {
-            elementScaleX: (el.elementScaleX == null ? 1 : el.elementScaleX) * fit.scaleX,
-            elementScaleY: (el.elementScaleY == null ? 1 : el.elementScaleY) * fit.scaleY,
-          });
-          rect = Object.assign({}, rect, { x: rect.x + fit.dx, y: rect.y + fit.dy });
-        }
-      }
-      return renderTopGlass.call(this, el, st, curFbo, curTex, otherFbo, otherTex, rect);
-    };
+    function scheduleLayout() {
+      layoutStale = true;
+      renderer.requestRender();
+    }
+    constrainLens(renderer, GROUP);
 
     function overlayCanvas() {
       var Layout = window.LiquidGlassTabLayout;
       var bar = navTabs.getBoundingClientRect();
       var fixedNavH = 56;
+      var navLeft = nav.getBoundingClientRect().left;
+      var span = Layout
+        ? Layout.navCanvasSpan(bar.left - navLeft, bar.left + bar.width - navLeft, nav.clientWidth)
+        : { x: 0, w: Math.max(1, nav.clientWidth) };
       var size = Layout
-        ? Layout.overlayCanvasSize(nav.clientWidth, fixedNavH, bar.height)
-        : { w: Math.max(1, nav.clientWidth), h: fixedNavH + 24 };
+        ? Layout.overlayCanvasSize(span.w, fixedNavH, bar.height)
+        : { w: span.w, h: fixedNavH + 24 };
+      nav.style.setProperty('--lg-canvas-x', span.x + 'px');
       canvas.style.width = size.w + 'px';
       canvas.style.height = size.h + 'px';
       // Set 0.01x0.01 clip so fboA outside glass elements stays 100% transparent (0,0,0,0),
@@ -499,7 +529,7 @@
       return 'hug';
     }
 
-    function remainingInnerWidth() {
+    function remainingInnerWidth(tabGaps) {
       var Layout = window.LiquidGlassTabLayout;
       if (!Layout) return 0;
       var cs = window.getComputedStyle(nav);
@@ -512,12 +542,13 @@
         parseFloat(cs.paddingLeft) || 0,
         parseFloat(cs.paddingRight) || 0,
         parseFloat(cs.columnGap || cs.gap) || 0,
-        8
+        8 + tabGaps
       );
     }
 
     var cachedTabWKey = '';
     var cachedTabWVal = 0;
+    var cachedTabWFits = false;
     function equalizeDomTabs(tabs) {
       var Layout = window.LiquidGlassTabLayout;
       if (!Layout || !tabs.length) {
@@ -525,22 +556,27 @@
         return 0;
       }
       var fill = islandMode() === 'fill';
-      var available = remainingInnerWidth();
+      var barStyle = window.getComputedStyle(navTabs);
+      var available = remainingInnerWidth((parseFloat(barStyle.columnGap || barStyle.gap) || 0) * (tabs.length - 1));
       if (fill) {
         var glass = glassClient();
         if (glass.w > available) available = glass.w;
       }
       var textSig = tabs.map(function (t) { return (t.textContent || '').trim(); }).join('|');
       var key = tabs.length + ':' + (fill ? 'F' : 'H') + ':' + available + ':' + textSig;
-      if (key === cachedTabWKey && cachedTabWVal > 0) {
+      // The labels can grow without their text changing (font or style sheet
+      // arriving late). min-content then widens single cells past the shared width.
+      var outgrown = cachedTabWFits && tabs.some(function (t) { return t.getBoundingClientRect().width > cachedTabWVal + 0.5; });
+      if (key === cachedTabWKey && cachedTabWVal > 0 && !outgrown) {
         navTabs.style.setProperty('--lg-tab-w', cachedTabWVal + 'px');
         return cachedTabWVal;
       }
       navTabs.style.removeProperty('--lg-tab-w');
-      var naturals = tabs.map(function (t) { return t.offsetWidth || t.getBoundingClientRect().width; });
+      var naturals = tabs.map(function (t) { return Math.max(t.offsetWidth || 0, t.getBoundingClientRect().width); });
       var tabW = Layout.chooseTabWidth(naturals, available, fill);
       cachedTabWKey = key;
       cachedTabWVal = tabW;
+      cachedTabWFits = !fill && tabW >= Layout.pickEqualTabWidth(naturals);
       if (tabW > 0) navTabs.style.setProperty('--lg-tab-w', tabW + 'px');
       else navTabs.style.removeProperty('--lg-tab-w');
       return tabW;
@@ -584,7 +620,9 @@
         tabRects = Layout.equalTabCells(glassX, glassY, glassW, glassH, n);
       }
       var tabW = tabRects[0] && tabRects[0].w > 0 ? tabRects[0].w : (Layout.avgEqualWidth(tabRects) || (n ? glassW / n : 1));
-      var tabOffsets = tabRects.map(function (r) { return r.x - tabRects[0].x; });
+      var tabOffsets = Layout.centreOffsets(tabRects, 'x');
+      var tabStyle = window.getComputedStyle(tabs[0]);
+      var fontPx = parseFloat(tabStyle.fontSize) || 13;
       var activeIndex = Math.max(0, tabs.findIndex(function (t) {
         return t.classList.contains('active');
       }));
@@ -660,7 +698,7 @@
           text: {
             content: (tabs[i].textContent || '').trim(),
             color: palette.tabsContentColor.slice(),
-            fontSizePx: 13,
+            fontSizePx: fontPx,
             fontWeight: 600,
             align: 'center',
             wrap: false,
@@ -669,8 +707,8 @@
             halo: palette.tabsTextHalo,
             icon: iconCmds ? {
               layout: 'inline-center',
-              size: 15,
-              gap: 6,
+              size: 15 * fontPx / 13,
+              gap: 6 * fontPx / 13,
               viewport: 24,
               strokeWidth: 2,
               color: palette.tabsContentColor.slice(),
@@ -720,6 +758,7 @@
           axis: 'x',
           dragWidth: tabW,
           tabOffsets: tabOffsets,
+          tabWidths: tabRects.map(function (r) { return r.w; }),
           scaleXFactor: 1.0,
           scaleYFactor: 1.0,
           restRefractionFactor: 0.0,
@@ -778,10 +817,8 @@
       } else {
         renderer.requestRender();
       }
-    }
-
-    function followShelfHeight() {
-      layout(false);
+      layoutStale = false;
+      lastFrameKey = frameKey();
     }
 
     function activateTab(i) {
@@ -793,19 +830,6 @@
       } else {
         tabs[i].click();
       }
-    }
-
-    function currentTabWidth() {
-      var tabs = visibleTabs(navTabs, '.nav-tab');
-      if (!tabs.length) return 1;
-      var Layout = window.LiquidGlassTabLayout;
-      var rects = measureDomRects(tabs);
-      if (Layout && rects.length) {
-        var w = Layout.avgEqualWidth(rects);
-        if (w > 0) return w;
-      }
-      var glass = glassClient();
-      return Math.max(1, glass.w / tabs.length);
     }
 
     function hitTabIndex(e) {
@@ -821,6 +845,7 @@
 
     var dragStartX = 0;
     var dragStartIndex = 0;
+    var dragOffsets = [0]; // measured once per gesture; the bar does not reflow under a drag
     var hitTabOnDown = -1;
 
     navTabs.addEventListener('pointerdown', function (e) {
@@ -832,31 +857,24 @@
       dragStartX = e.clientX;
       hitTabOnDown = hitTabIndex(e);
       dragStartIndex = renderer.getTabTarget(GROUP);
+      dragOffsets = window.LiquidGlassTabLayout.centreOffsets(measureDomRects(visibleTabs(navTabs, '.nav-tab')), 'x');
     });
 
     navTabs.addEventListener('pointermove', function (e) {
       if (!pointerDown) return;
-      var tabs = visibleTabs(navTabs, '.nav-tab');
-      var n = tabs.length;
-      if (!n) return;
+      var n = dragOffsets.length;
       var dx = e.clientX - dragStartX;
       if (!didDrag && Math.abs(dx) > 3) {
         didDrag = true;
         // Start drag from the tab under the pointer if dragging a tab, or current target
-        dragStartIndex = hitTabOnDown >= 0 ? hitTabOnDown : renderer.getTabTarget(GROUP);
+        dragStartIndex = hitTabOnDown >= 0 ? hitTabOnDown : Math.round(renderer.getTabTarget(GROUP));
+        dragStartIndex = Math.max(0, Math.min(n - 1, dragStartIndex));
         renderer.beginTabDrag(GROUP, dragStartIndex, n);
         try { navTabs.setPointerCapture(e.pointerId); } catch (err) {}
       }
       if (!didDrag) return;
       if (e.cancelable) e.preventDefault();
-      renderer.dragTab(
-        GROUP,
-        dragStartIndex,
-        e.clientX,
-        dragStartX,
-        currentTabWidth(),
-        n
-      );
+      dragLens(renderer, GROUP, dragStartIndex, dragOffsets, dx);
     }, { passive: false });
 
     function endPointer(e) {
@@ -913,7 +931,7 @@
       if (idx >= 0 && !didDrag && !pointerDown && !endPointer._suppressSelectSync) {
         renderer.setTabSelected(GROUP, idx, tabs.length);
       }
-      layout(false);
+      scheduleLayout();
     });
     syncObserver.observe(navTabs, {
       attributes: true,
@@ -924,29 +942,23 @@
     });
 
     if (typeof ResizeObserver !== 'undefined') {
-      new ResizeObserver(function () { layout(false); }).observe(navTabs);
+      new ResizeObserver(scheduleLayout).observe(navTabs);
       try {
-        new ResizeObserver(function () { layout(false); }).observe(nav, { box: 'border-box' });
+        new ResizeObserver(scheduleLayout).observe(nav, { box: 'border-box' });
       } catch (err) {
-        new ResizeObserver(function () { layout(false); }).observe(nav);
+        new ResizeObserver(scheduleLayout).observe(nav);
       }
     }
     nav.addEventListener('transitionend', function (e) {
       if (e && e.propertyName && e.propertyName !== 'padding-bottom') return;
-      layout(false);
+      scheduleLayout();
     });
-    var bodyObserver = new MutationObserver(function () {
-      var now = document.body.classList.contains('terminal-mode');
-      layout(false);
-      if (now !== lastTerminal) {
-        lastTerminal = now;
-        followShelfHeight();
-      }
-    });
+    var bodyObserver = new MutationObserver(scheduleLayout);
     bodyObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
     layout(true);
     requestAnimationFrame(function () { layout(true); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(scheduleLayout);
 
     return {
       renderer: renderer,
@@ -995,6 +1007,7 @@
 
     var GROUP = 'zephyr-settings-nav';
     var PAD_OUTER = 14;
+    constrainLens(renderer, GROUP);
     var sliceCanvas = document.createElement('canvas');
     var pointerDown = false;
     var didDrag = false;
@@ -1065,8 +1078,9 @@
     }
 
     function buildElements() {
+      var Layout = window.LiquidGlassTabLayout;
       var measured = measureTabs();
-      if (!measured.length) return;
+      if (!Layout || !measured.length) return;
       var bar = menu.getBoundingClientRect();
       var cRect = canvas.getBoundingClientRect();
       if (bar.width < 10 || bar.height < 10) return;
@@ -1083,7 +1097,9 @@
       var first = measured[0];
       var last = measured[n - 1];
       var stepY = n > 1 ? (last.y - first.y) / (n - 1) : first.h;
-      var tabOffsets = measured.map(function (m) { return m.y - first.y; });
+      var tabOffsets = Layout.centreOffsets(measured, 'y');
+      // The canvas works in screen pixels while the menu may be zoomed with the UI.
+      var fontPx = 13 * bar.width / Math.max(1, menu.offsetWidth);
       var activeIndex = Math.max(0, measured.findIndex(function (m) {
         return m.el.classList.contains('active');
       }));
@@ -1157,17 +1173,17 @@
           text: {
             content: (m.el.textContent || '').trim(),
             color: palette.tabsContentColor.slice(),
-            fontSizePx: 13,
+            fontSizePx: fontPx,
             fontWeight: 600,
             align: 'left',
             wrap: false,
-            paddingPx: 16,
+            paddingPx: 16 * fontPx / 13,
             valign: 'center',
             halo: palette.tabsTextHalo,
             icon: {
               layout: 'inline-left',
-              size: 15,
-              gap: 9,
+              size: 15 * fontPx / 13,
+              gap: 9 * fontPx / 13,
               viewport: 24,
               strokeWidth: 2,
               color: palette.tabsContentColor.slice(),
@@ -1253,7 +1269,8 @@
       if (!measured.length) return;
       var textSig = measured.map(function (m) { return (m.el.textContent || '').trim(); }).join('|');
       var sizeKey = w + 'x' + h;
-      var contentKey = measured.length + ':' + Math.round(bar.width) + ':' + Math.round(bar.height) + ':' +
+      var origin = canvas.getBoundingClientRect();
+      var contentKey = window.LiquidGlassTabLayout.navGeometryKey(bar, { x: origin.left, y: origin.top }, measured, {}) + ':' +
         (isLightTheme() ? 'L' : 'D') + ':' + themeAccent().join(',') + ':' + textSig;
       if (sizeKey !== lastSizeKey) {
         lastSizeKey = sizeKey;
@@ -1284,6 +1301,7 @@
     }
 
     var hitOnDownY = -1;
+    var dragOffsets = [0];
 
     menu.addEventListener('pointerdown', function (e) {
       if (e.button != null && e.button !== 0) return;
@@ -1293,15 +1311,14 @@
       didDrag = false;
       startY = e.clientY;
       hitOnDownY = hitTabIndexY(e.clientY);
+      dragOffsets = window.LiquidGlassTabLayout.centreOffsets(measured, 'y');
       startIdx = hitOnDownY >= 0 ? hitOnDownY : Math.round(renderer.getTabTarget(GROUP) || 0);
     });
 
     menu.addEventListener('pointermove', function (e) {
       if (!pointerDown) return;
       var dy = e.clientY - startY;
-      var measured = measureTabs();
-      var n = measured.length;
-      if (!n) return;
+      var n = dragOffsets.length;
       if (!didDrag && Math.abs(dy) > 3) {
         didDrag = true;
         renderer.beginTabDrag(GROUP, startIdx, n);
@@ -1309,10 +1326,7 @@
       }
       if (!didDrag) return;
       if (e.cancelable) e.preventDefault();
-      var first = measured[0];
-      var last = measured[n - 1];
-      var stepY = n > 1 ? (last.y - first.y) / (n - 1) : first.h;
-      renderer.dragTab(GROUP, startIdx, e.clientY, startY, Math.max(1, stepY), n);
+      dragLens(renderer, GROUP, startIdx, dragOffsets, dy);
     }, { passive: false });
 
     function endPointer(e) {
@@ -1387,6 +1401,11 @@
 
     layout(true);
     requestAnimationFrame(function () { layout(true); });
+    // Settings is hidden at boot, so its blur shader used to compile during the
+    // first switch to it. Compile it while the page is idle instead.
+    (window.requestIdleCallback || function (cb) { setTimeout(cb, 1200); })(function () {
+      try { renderer.ensureKawaseProgram(); } catch (err) {}
+    });
 
     return {
       renderer: renderer,

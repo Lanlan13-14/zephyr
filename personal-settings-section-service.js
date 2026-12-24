@@ -34,10 +34,19 @@ const PERSONAL_OPAQUE_FIELDS = Object.freeze([
     'mail.notifyLogin',
 ]);
 
+/* Desktop/web fields. They are stored per user but stay out of the mobile
+ * contract, so adding one here never changes what Zephyr One Mobile syncs. */
 const PERSONAL_WEB_ONLY_FIELDS = Object.freeze([
     'terminal.shortcuts',
+    'terminal.fontSize',
     'appearance.globalBackground',
     'appearance.ipProtection',
+    'appearance.terminalSolidBgColors',
+    'appearance.terminalSelection',
+    'appearance.uiScale',
+    'workspace.navOrder',
+    'workspace.navPosition',
+    'workspace.startupView',
 ]);
 
 const PERSONAL_SYNC_FIELDS = Object.freeze([
@@ -54,6 +63,7 @@ const EDITABLE_SET = new Set(PERSONAL_EDITABLE_FIELDS);
 const OPAQUE_SET = new Set(PERSONAL_OPAQUE_FIELDS);
 const SYNC_SET = new Set(PERSONAL_SYNC_FIELDS);
 const ALL_SET = new Set(PERSONAL_ALL_FIELDS);
+const WEB_ONLY_SET = new Set(PERSONAL_WEB_ONLY_FIELDS);
 const SECTION_KEYS = Object.freeze([...new Set(PERSONAL_SYNC_FIELDS.map((field) => field.split('.')[0]))]);
 const CUSTOM_COLOR_KEYS = new Set([
     'bgMain', 'bgCard', 'primary', 'primaryHover', 'text', 'textSecondary',
@@ -64,7 +74,40 @@ const OBJECT_FIELD_KEYS = new Map([
     ['appearance.globalBackground', new Set(['type', 'url', 'fit', 'opacity', 'blur'])],
     ['appearance.terminalBackground', new Set(['type', 'url', 'fit', 'opacity', 'blur'])],
     ['appearance.terminalFontColors', new Set(['dark', 'light'])],
+    ['appearance.terminalSolidBgColors', new Set(['dark', 'light'])],
     ['appearance.rdp', new Set(['defaultResolution', 'defaultQuality', 'defaultFps'])],
+]);
+
+const NAV_VIEWS = Object.freeze(['dashboard', 'terminal', 'activity', 'remote', 'notes', 'ai', 'settings']);
+const NAV_POSITIONS = Object.freeze(['top-center', 'top-left', 'top-right', 'bottom']);
+const STARTUP_VIEWS = Object.freeze(['last', 'dashboard', 'terminal', 'activity', 'remote', 'notes', 'settings']);
+const isHexOrEmpty = (value) => value === '' || /^#[0-9a-f]{6}$/i.test(String(value));
+
+/* Fields whose shape is more than "scalar" or "flat object of scalars".
+ * Each returns the clean value, or undefined when the input is invalid. */
+const FIELD_VALIDATORS = new Map([
+    ['workspace.navOrder', (value) => {
+        if (!Array.isArray(value) || value.length > NAV_VIEWS.length) return undefined;
+        if (value.some((view) => !NAV_VIEWS.includes(view)) || new Set(value).size !== value.length) return undefined;
+        return [...value];
+    }],
+    ['workspace.navPosition', (value) => (NAV_POSITIONS.includes(value) ? value : undefined)],
+    ['workspace.startupView', (value) => (STARTUP_VIEWS.includes(value) ? value : undefined)],
+    ['appearance.uiScale', (value) => (value === 'auto' || (typeof value === 'number' && value >= 0.8 && value <= 1.5) ? value : undefined)],
+    ['terminal.fontSize', (value) => (value === 'auto' || (Number.isInteger(value) && value >= 10 && value <= 28) ? value : undefined)],
+    ['appearance.terminalSelection', (value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+        const clean = {};
+        for (const [group, colors] of Object.entries(value)) {
+            if (!['bg', 'fg'].includes(group) || !colors || typeof colors !== 'object' || Array.isArray(colors)) return undefined;
+            clean[group] = {};
+            for (const [mode, color] of Object.entries(colors)) {
+                if (!['dark', 'light'].includes(mode) || !isHexOrEmpty(color)) return undefined;
+                clean[group][mode] = color;
+            }
+        }
+        return clean;
+    }],
 ]);
 
 function asUser(userOrId) {
@@ -104,6 +147,12 @@ function getPath(target, path) {
 
 function sanitizeSyncValue(field, value, { strict = false } = {}) {
     if (value === null || value === undefined) return value;
+    const validate = FIELD_VALIDATORS.get(field);
+    if (validate) {
+        const clean = validate(value);
+        if (clean === undefined && strict) throw new HttpError(400, 'invalid_settings', `${field} has an invalid value.`);
+        return clean;
+    }
     const allowedKeys = OBJECT_FIELD_KEYS.get(field);
     if (allowedKeys) {
         if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -261,6 +310,15 @@ class PersonalSettingsSectionService {
         return values;
     }
 
+    /** Stored web-only values of a section. Never part of a mobile row. */
+    _webOnlyValues(userId, sectionKey) {
+        const values = {};
+        for (const row of this.stmtSectionValues.all(String(userId), String(sectionKey), `${sectionKey}.%`)) {
+            if (WEB_ONLY_SET.has(row.key)) values[row.key] = parseValue(row.value);
+        }
+        return values;
+    }
+
     _wireRow(userId, metadata) {
         if (!metadata || metadata.reset_at != null) return null;
         const values = this._fieldValues(userId, metadata.section_key);
@@ -396,11 +454,16 @@ class PersonalSettingsSectionService {
         if (expectedRevision !== undefined && Number(expectedRevision) !== currentRevision) throw conflict();
         if (!Object.keys(normalized).length) return before;
 
-        const currentValues = before ? Object.fromEntries(
-            PERSONAL_SYNC_FIELDS
-                .filter((field) => sectionOf(field) === sectionKey && Object.prototype.hasOwnProperty.call(before, field))
-                .map((field) => [field, before[field]]),
-        ) : {};
+        /* Web-only values count as current state. Without them, clearing one was
+         * mistaken for "nothing changed" and the old value came back on reload. */
+        const currentValues = {
+            ...this._webOnlyValues(user.userId, sectionKey),
+            ...(before ? Object.fromEntries(
+                PERSONAL_SYNC_FIELDS
+                    .filter((field) => sectionOf(field) === sectionKey && Object.prototype.hasOwnProperty.call(before, field))
+                    .map((field) => [field, before[field]]),
+            ) : {}),
+        };
         const nextValues = { ...currentValues };
         for (const [field, value] of Object.entries(normalized)) {
             if (value === null || value === undefined) delete nextValues[field];
@@ -509,6 +572,7 @@ module.exports = {
     PersonalSettingsSectionService,
     PERSONAL_EDITABLE_FIELDS,
     PERSONAL_OPAQUE_FIELDS,
+    PERSONAL_WEB_ONLY_FIELDS,
     PERSONAL_SYNC_FIELDS,
     SECTION_KEYS,
     EDITABLE_SET,

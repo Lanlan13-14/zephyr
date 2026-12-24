@@ -143,6 +143,6 @@ test('user shortcut labels, snippet names, groups and commands bypass translatio
     assert.doesNotMatch(settings, /\bt\(\s*(?:shortcutLabel\(|(?:item|editor)\.label)/);
 });
 
-test('catalog fetches use the batch-tools28 dictionary version', () => {
-    assert.ok(read('public/i18n/runtime.js').includes("url.searchParams.set('v', '20261101-batch-tools28');"));
+test('catalog fetches use the current dictionary version', () => {
+    assert.ok(read('public/i18n/runtime.js').includes("url.searchParams.set('v', '20261224-ui41');"));
 });

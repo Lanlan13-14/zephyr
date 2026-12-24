@@ -223,3 +223,60 @@ test('Motion.to seeds all transform channels before retargeting any channel', as
   await promise;
   assert.match(el.style.transform, /translate3d\(0px, 0px, 0\) scale\(1, 1\) rotateY\(-180deg\)/);
 });
+
+/* Unlike transform and opacity, each border-radius write redraws the whole
+ * surface at full size. It may lag within tolerance in flight, never at rest. */
+test('a FLIP rewrites the corner radius only when it visibly drifts, and lands exactly', async () => {
+  const el = fakeEl();
+  let writes = 0;
+  const seen = [];
+  let radius = '';
+  Object.defineProperty(el.style, 'borderRadius', { get: () => radius, set: (v) => { radius = v; if (v) writes++; } });
+  Motion.set(el, { x: 0, y: 0, scaleX: 1, scaleY: 1, radius: 22 });
+  const corner = () => {
+    const [x, y] = radius.split('/').map(parseFloat);
+    return { x: x * Motion.value(el, 'scaleX'), y: (y ?? x) * Motion.value(el, 'scaleY'), want: Motion.value(el, 'radius') };
+  };
+  const rect = { left: 0, top: 0, width: 620, height: 1400 };
+  el.getBoundingClientRect = () => rect;
+  el.offsetWidth = 620;
+  el.offsetHeight = 1400;
+  writes = 0;
+  const landed = Motion.morphTo(el, { left: 900, top: 20, width: 140, height: 44 }, {
+    preset: 'shapeClose', radiusTo: 10, radiusCompensate: true, opacityTo: 1,
+  });
+  let frames = 0;
+  while (frames < 400 && Motion.engine.tick(1 / 60) > 0) {
+    frames++;
+    const c = corner();
+    seen.push(Math.max(Math.abs(c.x - c.want), Math.abs(c.y - c.want)) / Math.max(1.5, c.want * 0.2));
+  }
+  await landed;
+  assert.ok(frames > 20, `flight ran ${frames} frames`);
+  assert.ok(writes < frames * 0.6, `${writes} radius writes in ${frames} frames`);
+  assert.ok(Math.max(...seen) <= 1.001, 'the corner on screen stays within tolerance');
+  const end = corner();
+  assert.ok(Math.abs(end.x - 10) < 0.01 && Math.abs(end.y - 10) < 0.01, JSON.stringify(end));
+});
+
+test('closing measures a dialog that grew after it opened', async () => {
+  const el = fakeEl();
+  el.querySelector = () => null;
+  const size = { width: 600, height: 700 };
+  el.getBoundingClientRect = () => ({
+    left: 100 + Motion.value(el, 'x'), top: 50 + Motion.value(el, 'y'),
+    width: size.width * Motion.value(el, 'scaleX'), height: size.height * Motion.value(el, 'scaleY'),
+  });
+  const button = { left: 900, top: 20, width: 140, height: 44 };
+  const drain = () => { for (let i = 0; i < 600; i++) Motion.engine.tick(1 / 60); };
+  const opened = Motion.iosAppOpen(el, button, { radiusTo: 22 });
+  drain();
+  await opened;
+  size.height = 1400;
+  const closed = Motion.iosAppClose(el, button, { radiusTo: 10, hideSurface: false });
+  drain();
+  await closed;
+  const end = el.getBoundingClientRect();
+  assert.ok(Math.abs(end.height - 44) < 0.1, `landed ${end.height}px tall on a 44px button`);
+  assert.ok(Math.abs(end.width - 140) < 0.1);
+});

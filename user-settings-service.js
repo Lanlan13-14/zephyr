@@ -12,6 +12,7 @@ const { SnippetService } = require('./snippet-service');
 const {
     PersonalSettingsSectionService,
     PERSONAL_SYNC_FIELDS,
+    PERSONAL_WEB_ONLY_FIELDS,
 } = require('./personal-settings-section-service');
 const { AiKnowledgeService } = require('./mobile-v1-ai-knowledge-entities');
 
@@ -45,6 +46,10 @@ const USER_ALLOWED_KEYS = new Set([
     'ai.panelLayout',
     'ai.assistantName',
     'mail.notifyLogin',
+    /* One list of web-only fields. A key the section service can store but this
+     * set does not name is dropped without an error, which is how the terminal
+     * background and selection colours were lost. */
+    ...PERSONAL_WEB_ONLY_FIELDS,
 ]);
 
 /* Platform security / system keys ordinary users must never write. */
@@ -152,9 +157,11 @@ class UserSettingsService {
 
     /**
      * Write personal overrides. Only USER_ALLOWED_KEYS are accepted.
-     * Returns the new override bag (not the merged view).
+     * Returns the new override bag (not the merged view). Keys that were not
+     * accepted are appended to `report.rejected`, so callers can tell the user
+     * instead of reporting a save that did not happen.
      */
-    putUserOverrides(userId, patch) {
+    putUserOverrides(userId, patch, report = null) {
         if (!patch || typeof patch !== 'object') throw new HttpError(400, 'invalid_settings', '设置格式错误');
         const flat = flattenPersonalPatch(patch);
         const rejected = [];
@@ -172,6 +179,7 @@ class UserSettingsService {
             }
             accepted.set(key, flat[key]);
         }
+        if (report) report.rejected = rejected;
         if (rejected.length && rejected.length === Object.keys(flat).length) {
             throw new HttpError(403, 'settings_key_forbidden', `不允许修改: ${rejected.slice(0, 5).join(', ')}`);
         }

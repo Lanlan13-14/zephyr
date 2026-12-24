@@ -6074,14 +6074,17 @@ body.desktop-embed .terminal-page.pane-slot-inactive:not(.z-dock-cols-morphing) 
   opacity: 1 !important;
   transform: none !important;
 }
-.view.active.z-view-entering,
-body.app-body.terminal-mode #terminalWorkspace.z-view-entering,
-.settings-panel.active.z-view-entering,
-#view-settings .settings-panel.active.z-view-entering {
-  opacity: var(--z-view-enter-alpha, 1) !important;
-  transform: translate3d(var(--z-view-enter-x, 0px), var(--z-view-enter-y, 0px), 0) !important;
-  transition: none !important;
-  will-change: transform, opacity !important;
+.z-view-entering {
+  will-change: transform, opacity;
+}
+/* 正在离开的页面：由 Motion.captureView 按原位置固定，淡出后移除。 */
+.z-view-leaving {
+  position: fixed !important;
+  z-index: 1 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  pointer-events: none !important;
+  will-change: transform, opacity;
 }
 
 /* 27.8 UI123/UI124：Telnet / RDP / VNC 终端与远程桌面 UI 全面统一（对齐 v4.0 浮窗/磁贴/工具栏/AI磁贴零割裂） + 设置页面（#view-settings）与顶栏同源胶囊滑块与卡片系统重设计 */
@@ -7048,9 +7051,9 @@ html.theme-circle-transition *::after {
 .main-nav.liquid-glass-on > #liquidGlassCanvas {
   display: block !important;
   position: absolute !important;
-  left: 0 !important;
+  left: var(--lg-canvas-x, 0) !important;
   top: 0 !important;
-  right: 0 !important;
+  right: auto !important;
   bottom: auto !important;
   pointer-events: none !important;
   z-index: 0 !important;
@@ -7353,27 +7356,45 @@ html body.app-body .connection-card .card-actions .btn:not(.btn-primary):not(.bt
   border: 1px solid var(--z-glass-outer-border) !important;
 }
 
-/* 7) 首页「新建连接」弹窗及全站所有弹窗 (.modal-backdrop / #connectionModal / #proxyModal / #sshKeyModal / #snippetModal / #aiProviderModal / #adminUserModal) */
-html[data-theme="light"] body.app-body #connectionModalScrim,
-html[data-theme="light"] body.app-body #proxyModalScrim,
-html[data-theme="light"] body.app-body #sshKeyModalScrim,
-html[data-theme="light"] body.app-body #adminUserModalScrim,
-html[data-theme="light"] body.app-body #snippetModalScrim,
-html[data-theme="light"] body.app-body #shortcutEditorScrim,
-html[data-theme="light"] body.app-body #aiProviderModalScrim,
-html[data-theme="light"] body.app-body .modal-backdrop {
-  background: rgba(15, 23, 42, 0.08) !important;
+/* 7) 全站弹窗：唯一一层遮罩 + 近不透明、不做模糊的卡片 + 同一条弹簧。
+ * 遮罩与 .modal-backdrop 曾各压暗一层，后者不参与淡入淡出：打开首帧直接变暗，关闭收尾时再一帧变亮，
+ * 就是“灰色遮罩闪一下”。卡片的 backdrop-filter 在缩放时每帧重算，是掉帧的主因。 */
+:root {
+  --z-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --z-ease-spring-soft: cubic-bezier(0.22, 1.12, 0.36, 1);
 }
-html[data-theme="dark"] body.app-body #connectionModalScrim,
-html[data-theme="dark"] body.app-body #proxyModalScrim,
-html[data-theme="dark"] body.app-body #sshKeyModalScrim,
-html[data-theme="dark"] body.app-body #adminUserModalScrim,
-html[data-theme="dark"] body.app-body #snippetModalScrim,
-html[data-theme="dark"] body.app-body #shortcutEditorScrim,
-html[data-theme="dark"] body.app-body #aiProviderModalScrim,
-html[data-theme="dark"] body.app-body .modal-backdrop {
-  background: rgba(4, 8, 16, 0.24) !important;
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    /* 临界阻尼：遮罩、淡入淡出 */
+    --z-ease-spring: linear(0, 0.05, 0.1596, 0.2886, 0.4156, 0.5303, 0.6286, 0.7102, 0.7762, 0.8286, 0.8697, 0.9015, 0.926, 0.9446, 0.9587, 0.9694, 0.9773, 0.9833, 0.9877, 0.9909, 0.9934, 0.9951, 0.9965, 0.9974, 0.9981, 0.9986, 1);
+    /* 阻尼 0.86：卡片落位，过冲约 0.5% */
+    --z-ease-spring-soft: linear(0, 0.0377, 0.1271, 0.2411, 0.362, 0.4786, 0.5845, 0.6766, 0.7542, 0.8176, 0.8682, 0.9076, 0.9375, 0.9598, 0.9759, 0.9872, 0.9948, 0.9997, 1.0027, 1.0043, 1.0049, 1.005, 1.0047, 1.0041, 1.0036, 1.0029, 1);
+  }
 }
+html { --z-modal-dim: rgba(4, 8, 16, 0.42); }
+html[data-theme="light"] { --z-modal-dim: rgba(15, 23, 42, 0.154); }
+html body.app-body :is(#connectionModalScrim, #proxyModalScrim, #sshKeyModalScrim, #adminUserModalScrim, #snippetModalScrim, #shortcutEditorScrim, #aiProviderModalScrim) {
+  background: var(--z-modal-dim) !important;
+  transition-timing-function: var(--z-ease-spring);
+  will-change: opacity;
+}
+html body.app-body .modal-backdrop { background: transparent !important; }
+/* 没有来源按钮的弹窗：同一遮罩、同一弹簧，由 class 驱动。 */
+#passwordChangedModal::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--z-modal-dim);
+  opacity: 0;
+  transition: opacity .32s var(--z-ease-spring);
+}
+#passwordChangedModal.app-visible::before { opacity: 1; }
+html body.app-body #passwordChangedModal > .connection-modal {
+  transform: translate3d(0, 10px, 0) scale(.96);
+  transition: transform .46s var(--z-ease-spring-soft), opacity .2s ease-out;
+}
+html body.app-body #passwordChangedModal.app-visible > .connection-modal { transform: none; }
 /* 当 #connectionModal 展开静止时隐藏背后的 #connectionMotionSurface 代理层，杜绝双层毛玻璃叠加变白 */
 html body.app-body:has(#connectionModal.show:not(.opening):not(.closing)) #connectionMotionSurface {
   opacity: 0 !important;
@@ -7382,15 +7403,13 @@ html body.app-body:has(#connectionModal.show:not(.opening):not(.closing)) #conne
 html body.app-body .modal-backdrop > .connection-modal,
 html body.app-body .modal-backdrop > form,
 html body.app-body .modal-backdrop > div,
-html body.app-body #connectionModal > #connectionForm,
-html body.app-body #proxyModal > #proxyForm,
-html body.app-body #sshKeyModal > #sshKeyForm,
-html body.app-body #snippetModal > #snippetForm,
-html body.app-body #shortcutEditorModal > #shortcutEditorCard,
-html body.app-body #aiProviderModal > #aiProviderForm,
-html body.app-body #adminUserModal > #adminUserForm,
-html body.app-body #passwordChangedModal > div,
-html body.app-body #connectionMotionSurface,
+html body.app-body #connectionMotionSurface {
+  background: color-mix(in srgb, var(--surface) 96%, transparent) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid var(--z-glass-outer-border) !important;
+  box-shadow: var(--z-glass-shadow), 0 24px 64px -24px rgba(0, 0, 0, .28) !important;
+}
 html body.app-body #aiComposerSheet,
 html body.app-body #aiThinkingPopover,
 html body.app-body .zephyr-color-popover,
@@ -8716,3 +8735,80 @@ html[data-theme="dark"] .remote-stage-tab.active::before {
     transition:none!important;
   }
 }
+
+/* ── 界面布局：菜单栏位置 / 字体缩放 / 顺序编辑（display-preferences.js 驱动） ─────────── */
+
+/* 菜单栏位置。底部方案只移动标签胶囊：品牌、操作按钮、One 的窗口拖动区与窗口按钮都依赖顶栏。 */
+html[data-nav-position="top-left"] body.app-body .main-nav .nav-tabs { margin: 0 auto 0 0 !important; }
+html[data-nav-position="top-right"] body.app-body .main-nav .nav-tabs { margin: 0 0 0 auto !important; }
+@media (min-width: 761px) {
+  html[data-nav-position="bottom"] { --z-nav-dock-h: 64px; }
+  html[data-nav-position="bottom"] body.app-body > .app-shell { padding-bottom: var(--z-nav-dock-h) !important; }
+  html[data-nav-position="bottom"] body.app-body.terminal-topbar-collapsed > .app-shell,
+  html[data-nav-position="bottom"] body.app-body.terminal-custom-fullscreen-open > .app-shell { padding-bottom: 0 !important; }
+  html[data-nav-position="bottom"] body.app-body .main-nav > .nav-tabs {
+    position: fixed !important;
+    left: 50% !important;
+    bottom: 12px !important;
+    margin: 0 !important;
+    transform: translateX(-50%) !important;
+    z-index: 2 !important;
+  }
+  html[data-nav-position="bottom"] body.app-body .main-nav.liquid-glass-on > #liquidGlassCanvas {
+    position: fixed !important;
+    top: auto !important;
+    bottom: 0 !important;
+  }
+}
+
+/* 字体缩放。zoom 只加在按正常文档流排版的内容上；终端、浮窗、磁贴由脚本按视口像素定位，不参与缩放，
+ * 终端内容用自己的字号。WebGL 画布反向缩放回 1，始终按屏幕像素绘制。 */
+html[data-ui-scaled] body.app-body :is(#view-dashboard, #view-activity, #view-notes, #view-settings),
+html[data-ui-scaled] body.app-body #view-remote :is(.remote-servers-panel, .remote-command),
+html[data-ui-scaled] body.app-body .main-nav :is(.brand, .nav-actions),
+html[data-ui-scaled] body.app-body .modal-backdrop :is(#connectionModalInner, #proxyModalInner, #sshKeyModalInner, #snippetModalInner, #shortcutEditorInner, #aiProviderModalInner, #adminUserModalInner),
+html[data-ui-scaled] body.app-body #passwordChangedModal > .connection-modal > * {
+  zoom: var(--z-ui-scale);
+}
+html[data-ui-scaled] body.app-body :is(.settings-lg-canvas, .zephyr-lg-slider-canvas) { zoom: calc(1 / var(--z-ui-scale)); }
+html[data-ui-scaled] body.app-body .modal-backdrop > :is(.connection-modal, form) { width: min(calc(620px * var(--z-ui-scale)), 100%); }
+html[data-ui-scaled] body.app-body .modal-backdrop > :is(.proxy-modal, .ssh-key-modal, .admin-user-modal, .snippet-modal) { width: min(calc(560px * var(--z-ui-scale)), 100%); }
+html[data-ui-scaled] body.app-body .main-nav .nav-tab:not(.force-hidden):not([hidden]) {
+  font-size: calc(13px * var(--z-ui-scale)) !important;
+  padding: 0 calc(14px * var(--z-ui-scale)) !important;
+}
+html[data-ui-scaled] body.app-body .main-nav .nav-tab .nav-tab-ico { width: calc(15px * var(--z-ui-scale)); height: calc(15px * var(--z-ui-scale)); }
+html[data-ui-scaled] body.app-body .ui-toggle-select-option { font-size: calc(13px * var(--z-ui-scale)); }
+html[data-ui-scaled][data-zephyr-window-controls="native"] .nav-actions { padding-left: calc(78px / var(--z-ui-scale)); }
+@media (min-width: 761px) {
+  html:is([data-ui-scaled], [data-nav-position="bottom"]) body.app-body:not(.terminal-mode) #view-notes.notes-view.active {
+    height: calc((100vh - var(--z-ai-dock-top, 56px) - var(--z-nav-dock-h, 0px) - 30px) / var(--z-ui-scale, 1)) !important;
+    max-height: calc((100vh - var(--z-ai-dock-top, 56px) - var(--z-nav-dock-h, 0px) - 30px) / var(--z-ui-scale, 1)) !important;
+  }
+}
+
+/* 个性化设置 → 界面布局 */
+.display-prefs { margin: 6px 0 18px; padding: 16px; border: 1px solid var(--z-glass-outer-border); border-radius: 14px; background: var(--z-glass-subcard-bg); }
+.display-prefs-head, .nav-order-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.display-prefs-head h3 { margin: 0; }
+.display-prefs-status { font-size: 12px; color: var(--text-secondary); }
+.display-prefs-status[data-state="saved"] { color: var(--success); }
+.display-prefs-status[data-state="error"] { color: var(--danger); }
+.display-prefs .form-group { flex: 1 1 0; min-width: 0; }
+.nav-order-head { margin: 4px 0 8px; font-size: 13px; color: var(--text-secondary); }
+.nav-order-head > .btn { flex: none; width: auto !important; }
+.display-prefs > .field-hint { margin: 4px 0 14px; }
+.nav-order-list { position: relative; margin: 0 0 8px; padding: 0; list-style: none; }
+.nav-order-item { position: relative; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 4px; border-radius: 10px; }
+.nav-order-item + .nav-order-item { box-shadow: 0 -1px 0 var(--z-glass-outer-border); }
+.nav-order-item.dragging { z-index: 2; background: var(--surface); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
+.nav-order-item.dragging + .nav-order-item { box-shadow: none; }
+.nav-order-grip { display: grid; place-items: center; width: 32px; height: 32px; color: var(--text-secondary); cursor: grab; touch-action: none; }
+.nav-order-item.dragging .nav-order-grip { cursor: grabbing; }
+.nav-order-name { flex: 1 1 auto; min-width: 0; font-size: 14px; }
+.nav-order-name small { margin-left: 8px; font-size: 12px; color: var(--text-secondary); }
+.nav-order-move { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.nav-order-move:hover:not(:disabled) { background: var(--z-glass-ctl-bg); color: var(--text); }
+.nav-order-move:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.nav-order-move:disabled { opacity: .3; cursor: default; }
+.unsaved-hint { align-self: center; font-size: 12px; color: var(--warning, #b26a00); }

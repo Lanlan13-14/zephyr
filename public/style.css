@@ -15295,12 +15295,10 @@ body.terminal-mode .main-nav:not(.terminal-shelf-settled) ~ .app-main .terminal-
     display: grid;
     place-items: center;
     padding: 18px;
-    background: color-mix(in srgb, #000 42%, transparent);
-    backdrop-filter: blur(8px) saturate(120%);
-    -webkit-backdrop-filter: blur(8px) saturate(120%);
+    background: var(--z-modal-dim, color-mix(in srgb, #000 42%, transparent));
     opacity: 0;
     pointer-events: none;
-    transition: opacity 180ms var(--notes-ease, var(--ease-smooth));
+    transition: opacity 180ms var(--z-ease-spring, var(--ease-smooth));
 }
 .notes-dialog-backdrop.show,
 .notes-modal-backdrop.show {
@@ -15322,7 +15320,7 @@ body.terminal-mode .main-nav:not(.terminal-shelf-settled) ~ .app-main .terminal-
     padding: 16px 16px 14px;
     transform: scale(0.96) translateY(8px);
     opacity: 0;
-    transition: transform 220ms var(--notes-ease-soft, var(--ease-smooth)), opacity 180ms var(--notes-ease, var(--ease-smooth));
+    transition: transform 460ms var(--z-ease-spring-soft, var(--ease-smooth)), opacity 180ms var(--z-ease-spring, var(--ease-smooth));
 }
 .notes-dialog-backdrop.show .notes-dialog,
 .notes-modal-backdrop.show .notes-dialog {
@@ -15797,11 +15795,17 @@ body.terminal-mode .main-nav:not(.terminal-shelf-settled) ~ .app-main .terminal-
     tab-size: 8;
 }
 
+/* Links stay unmarked until hovered. A permanent dotted underline across
+   streaming output reads as leftover dashed lines. */
 .term-hyperlink {
   color: inherit;
-  text-decoration: underline dotted;
-  text-underline-offset: 2px;
+  text-decoration: none;
   cursor: pointer;
+}
+.term-hyperlink:hover,
+.term-hyperlink:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* ── AUTHORITATIVE MOBILE SSH SURFACE (kb-flow1 / Termux model) ─────────

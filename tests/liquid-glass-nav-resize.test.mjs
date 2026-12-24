@@ -19,7 +19,7 @@ function harness() {
   const tabs = Array.from({ length: 6 }, (_, i) => ({ classList: cls(i === 0 ? ['active'] : []), style: style(), dataset: { view: 'v' + i }, textContent: 'Tab ' + i, offsetWidth: 80,
     getBoundingClientRect: () => rect(50 + offset + width / 6 * i, top + 4, width / 6, tabHeight) }));
   const bar = { style: style(), querySelectorAll: () => tabs, getBoundingClientRect: () => rect(46 + offset, top, width + 8, 40), addEventListener() {} };
-  const nav = { clientWidth: 1000, classList: cls([]), querySelector: s => s === '.nav-tabs' ? bar : null, addEventListener() {} };
+  const nav = { clientWidth: 1000, classList: cls([]), style: style(), querySelector: s => s === '.nav-tabs' ? bar : null, getBoundingClientRect: () => rect(0, 0, 1000, 56), addEventListener() {} };
   const canvas = { style: {}, getBoundingClientRect: () => rect(0, 0, 1000, 80) };
   const root = { style: style(), getAttribute: () => null };
   const document = { documentElement: root, body: { classList: cls([]) }, readyState: 'complete', querySelector: s => s === '.main-nav' ? nav : null,
@@ -107,4 +107,42 @@ test('resting lens geometry unchanged and shared renderer prototype untouched', 
   const drawn = h.renderer.draws.at(-1).t;
   assert.equal(drawn.sx, base.x); assert.equal(drawn.sy, base.y);
   assert.equal(drawn.sw, base.w); assert.equal(drawn.sh, base.h);
+});
+
+test('lens stays centred on its label with unequal cells, also when pressed at either end', () => {
+  const cells = [{ x: 4, y: 4, w: 129, h: 32 }, { x: 137, y: 4, w: 150, h: 32 }, { x: 291, y: 4, w: 129, h: 32 }];
+  const container = { rect: { x: 0, y: 0, w: 424, h: 40 } };
+  const indicator = { rect: { ...cells[0] }, isBottomTabIndicator: { axis: 'x', tabOffsets: L.centreOffsets(cells, 'x'), tabWidths: cells.map(c => c.w) } };
+  for (const [i, cell] of cells.entries()) for (const pressProgress of [0, 1]) for (const velocity of [-20, 0, 20]) {
+    const scale = 1 + .39 * pressProgress;
+    const fit = L.constrainNavIndicator(indicator, container, { fraction: i, scaleX: scale, scaleY: scale, pressProgress, panelOffset: 2, velocity: velocity * pressProgress }, 2);
+    assert.ok(Math.abs(fit.rect.x + fit.rect.w / 2 - 2 - (cell.x + cell.w / 2)) < 1e-6, `cell ${i} press ${pressProgress}`);
+    assert.ok(fit.rect.x >= fit.bounds.x && fit.rect.x + fit.rect.w <= fit.bounds.x + fit.bounds.w);
+    if (!pressProgress) assert.ok(Math.abs(fit.rect.w - cell.w) < 1e-6, 'a resting lens has the width of its own cell');
+  }
+});
+test('settings sidebar lens is held inside its container on the vertical axis', () => {
+  const cells = Array.from({ length: 13 }, (_, i) => ({ x: 4, y: 4 + 41 * i, w: 230, h: 39 }));
+  const container = { rect: { x: 0, y: 0, w: 238, h: 4 + 41 * 13 } };
+  const indicator = { rect: { ...cells[0] }, isBottomTabIndicator: { axis: 'y', scaleXFactor: .14, scaleYFactor: .92, tabOffsets: L.centreOffsets(cells, 'y') } };
+  for (const fraction of [0, 6, 12]) for (const velocity of [-40, 0, 40]) {
+    const { rect: r, bounds: b } = L.constrainNavIndicator(indicator, container, { fraction, scaleX: 1.5, scaleY: 1.6, pressProgress: 1, panelOffset: -4, velocity }, 1);
+    assert.ok(r.x >= b.x && r.y >= b.y && r.x + r.w <= b.x + b.w && r.y + r.h <= b.y + b.h);
+    assert.ok(Math.abs(r.y + r.h / 2 + 4 - (cells[fraction].y + 19.5)) < 1e-6);
+  }
+});
+test('dragging maps pointer distance to the lens position exactly, whatever the cell widths', () => {
+  const offsets = [0, 143.5, 287, 430];
+  for (const distance of [-20, 0, 70, 143.5, 200, 430, 999]) {
+    const f = L.fractionFromOffset(offsets, distance), i = Math.min(2, Math.floor(f));
+    assert.ok(Math.abs(offsets[i] + (offsets[i + 1] - offsets[i]) * (f - i) - Math.max(0, Math.min(430, distance))) < 1e-9);
+  }
+});
+test('nav canvas covers the pill and its shadow, not the whole bar', () => {
+  assert.deepEqual(L.navCanvasSpan(866, 1693, 2560), { x: 826, w: 907 });
+  assert.deepEqual(L.navCanvasSpan(10, 700, 720), { x: 0, w: 720 });
+});
+test('the renderer registers every uniform the lens sets and never queries the scissor box', () => {
+  assert.match(rendererSource, /"uIndicatorAxisY",/);
+  assert.doesNotMatch(rendererSource, /getParameter\([^)]*SCISSOR_BOX\)\s*;/);
 });
