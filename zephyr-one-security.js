@@ -54,6 +54,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { mountRoutes: mountPortForwards } = require('./zephyr-one-port-forward');
 
 /* One unlock covers a short burst of reveals - opening a connection, checking
  * its key, checking the proxy behind it - without re-prompting for each. Long
@@ -456,6 +457,11 @@ function mountRoutes(app, {
     const unlocks = new UnlockQueue();
     const grants = new GrantStore();
     const shellAuth = new ShellRequestAuthenticator({ secret: shellSecret, shellInstance });
+
+    /* Not a security feature: this is the earliest One-only mount point that
+     * has the app and its auth guard, and mounting here keeps the shared
+     * server.js free of a desktop-only feature. */
+    mountPortForwards(app, { requireUser, logger });
 
     const nameOf = (req) => {
         const user = getSessionUser ? getSessionUser(req) : null;
