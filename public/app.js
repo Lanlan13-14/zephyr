@@ -2906,6 +2906,9 @@ function applySwitchViewCore(name, { enteringAnimated = false } = {}) {
             document.body.classList.remove('terminal-mode-entering');
             syncTerminalSmartbarTop();
             syncTerminalShelfLineState();
+/* All pages scroll in one container; without this a page opened at the previous
+ * page's scroll position. */
+const viewScrollTops = new Map();
             try {
                 const nav = document.querySelector('.main-nav');
                 if (nav) {
@@ -2923,6 +2926,15 @@ function applySwitchViewCore(name, { enteringAnimated = false } = {}) {
         notesController?.activate?.().catch((err) => toast(err.message || t('加载笔记失败')));
     }
     if (target === 'remote') {
+    window.Motion?.endViewSwitch?.();
+    const mainEl = document.querySelector('.app-main');
+    const switching = Boolean(prevViewEl) && prevViewId !== target;
+    // Terminal, remote and notes lay themselves out by script while active, so
+    // only the plain pages can stay on screen for their own fade-out.
+    const leavingView = switching && !enteringAnimated && ['dashboard', 'activity', 'settings'].includes(prevViewId)
+        ? window.Motion?.captureView?.(prevViewEl, mainEl, prevViewEl.querySelector('.settings-menu')) || null
+        : null;
+    if (switching) viewScrollTops.set(prevViewId, mainEl?.scrollTop || 0);
         try {
             renderRemoteServers();
             renderRemoteWorkspace({ animateAvoidance: false });
@@ -2935,7 +2947,7 @@ function applySwitchViewCore(name, { enteringAnimated = false } = {}) {
         const fromIdx = viewOrder.indexOf(prevViewId);
         const toIdx = viewOrder.indexOf(target);
         const viewDir = (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) ? (toIdx > fromIdx ? 1 : -1) : 1;
-        void window.Motion.viewSwitch(prevViewEl, nextViewEl, { dir: viewDir, axis: 'x' });
+        void window.Motion.viewSwitch(prevViewEl, nextViewEl, { dir: viewDir, axis: 'x', leaving: leavingView });
     }
     scheduleWorkspaceSave('view-change');
     return { target, wasTerminal, enteringTerminal, leavingTerminal };
@@ -2996,6 +3008,7 @@ function getTerminalWorkspaceStageMetrics() {
     }
     const wsLeft = aiLeftW;
     const wsRight = aiRightW;
+    if (switching && mainEl) mainEl.scrollTop = viewScrollTops.get(target) || 0;
     const wsWidth = Math.max(320, vw - wsLeft - wsRight);
     return { vw, vh, wsLeft, wsRight, wsWidth };
 }
@@ -17746,16 +17759,12 @@ function bindEvents() {
             const nextTabRect = { top: btn.offsetTop, height: btn.offsetHeight };
             if (nextTabRect.height > 0) void window.Motion.settingsTabSlide(menuEl, prevTabRect, nextTabRect);
         }
-        $$('.settings-panel').forEach((p) => p.classList.remove('active'));
         const nextPanel = $(`#settings-${btn.dataset.settings}`);
         nextPanel?.classList.add('active');
         if (btn.dataset.settings === 'appearance') requestAnimationFrame(() => window.ZephyrLiquidGlassSliders?.refreshAll(true));
-        if (btn.dataset.settings === 'appearance') requestAnimationFrame(() => window.ZephyrLiquidGlassSliders?.refreshAll(true));
-        if (btn.dataset.settings === 'appearance') requestAnimationFrame(() => window.ZephyrLiquidGlassSliders?.refreshAll(true));
-        if (btn.dataset.settings === 'appearance') requestAnimationFrame(() => window.ZephyrLiquidGlassSliders?.refreshAll(true));
         if (prevPanel && nextPanel && prevPanel !== nextPanel && window.Motion?.viewSwitch) {
             const dir = (prevIdx >= 0 && nextIdx >= 0 && nextIdx < prevIdx) ? -1 : 1;
-            void window.Motion.viewSwitch(prevPanel, nextPanel, { dir, axis: 'y' });
+            void window.Motion.viewSwitch(prevPanel, nextPanel, { dir, axis: 'y', leaving: leavingPanel });
         }
         // Leaving AI settings collapses model subpages without trapping navigation.
         if (btn.dataset.settings !== 'ai') {
@@ -18066,6 +18075,10 @@ function bindEvents() {
         }
         const action = e.target.closest?.('[data-window-action]');
         if (action) {
+        const leavingPanel = prevPanel && prevPanel !== nextPanel
+            ? window.Motion?.captureView?.(prevPanel, document.querySelector('.app-main')) || null
+            : null;
+        $$('.settings-panel').forEach((p) => p.classList.remove('active'));
             e.preventDefault();
             e.stopPropagation();
             if (!action.dataset.windowActionHandled) runTerminalWindowActionButton(action);

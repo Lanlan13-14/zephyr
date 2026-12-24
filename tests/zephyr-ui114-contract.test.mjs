@@ -85,9 +85,11 @@ test('UI118 Contract: AI docked card uses 14px radius + concentric 12px composer
 
 test('UI120 & UI121 Contract: Zero-jump page transitions, toolbar horizontal scroll (wheel/drag/arrows), full-width behind-AI terminal & bottom alignment, and unified macOS traffic lights vs Windows controls', () => {
   assert.ok(motionJs.includes('async navTabSlide(navTabsEl, fromRect, toRect, { preset = { response: 0.22, damping: 1.0 } } = {})'));
-  assert.ok(motionJs.includes("async viewSwitch(fromViewEl, toViewEl, { dir = 1, axis = 'x', preset = { response: 0.18, damping: 1.0 } } = {})"));
-  assert.ok(motionJs.includes("const startX = axis === 'x' ? Math.round((dir >= 0 ? 1 : -1) * 6) : 0;"));
-  assert.ok(motionJs.includes('const startScale = 1;'));
+  // Page changes run on the compositor; inherited custom properties restyled the page per frame.
+  assert.ok(motionJs.includes("async viewSwitch(fromViewEl, toViewEl, { dir = 1, axis = 'x', preset = PRESETS.viewSwitch, leaving = null } = {})"));
+  assert.ok(!motionJs.includes('--z-view-enter-'));
+  assert.ok(!specCss.includes('--z-view-enter-'));
+  assert.ok(appJs.includes("{ dir: viewDir, axis: 'x', leaving: leavingView }"));
   assert.ok(appJs.includes('function resolveEffectiveShortcutPlatform()'));
   assert.ok(appJs.includes('mac-traffic-lights'));
   assert.ok(sftpProJs.includes('topbarActions.dataset.hScrollEnhanced'));
@@ -128,7 +130,7 @@ test("UI124 Contract: Smooth Google M3 / Apple pill & view transitions (zero CSS
   const termHtml = read("public/terminal.html");
   const runtimeJs = read("public/i18n/runtime.js");
   assert.equal(typeof Motion.settingsTabSlide, "function");
-  assert.ok(motionJs.includes("const startAlpha = isTerminalTarget ? 0.86 : 0.76;"));
+  assert.ok(motionJs.includes('opacity: leaving ? 0 : 0.4'));
   assert.ok(specCss.includes("#view-settings .settings-menu .settings-tab.active::after"));
   assert.ok(specCss.includes("transform: translate3d(0, var(--settings-pill-dy, 0px), 0) !important;"));
   assert.ok(specCss.includes("#view-settings .settings-panel.active {"));

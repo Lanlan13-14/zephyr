@@ -54,6 +54,9 @@ export const PRESETS = {
   content: { response: 0.34, damping: 1.0 },  // chrome fade after geometry leads
   contentClose: { response: 0.22, damping: 1.0 },
 
+  // Page and tab changes: the old page is gone before the new one settles.
+  viewSwitch: { response: 0.34, damping: 1.0 },
+  viewLeave:  { response: 0.16, damping: 1.0 },
   scrim:   { response: 0.50, damping: 1.0 },  // dim with home
   home:    { response: 0.55, damping: 1.0 },  // wallpaper recede (matches shape time)
   icon:    { response: 0.45, damping: 1.0 },

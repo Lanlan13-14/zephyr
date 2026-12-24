@@ -6074,14 +6074,17 @@ body.desktop-embed .terminal-page.pane-slot-inactive:not(.z-dock-cols-morphing) 
   opacity: 1 !important;
   transform: none !important;
 }
-.view.active.z-view-entering,
-body.app-body.terminal-mode #terminalWorkspace.z-view-entering,
-.settings-panel.active.z-view-entering,
-#view-settings .settings-panel.active.z-view-entering {
-  opacity: var(--z-view-enter-alpha, 1) !important;
-  transform: translate3d(var(--z-view-enter-x, 0px), var(--z-view-enter-y, 0px), 0) !important;
-  transition: none !important;
-  will-change: transform, opacity !important;
+.z-view-entering {
+  will-change: transform, opacity;
+}
+/* 正在离开的页面：由 Motion.captureView 按原位置固定，淡出后移除。 */
+.z-view-leaving {
+  position: fixed !important;
+  z-index: 1 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  pointer-events: none !important;
+  will-change: transform, opacity;
 }
 
 /* 27.8 UI123/UI124：Telnet / RDP / VNC 终端与远程桌面 UI 全面统一（对齐 v4.0 浮窗/磁贴/工具栏/AI磁贴零割裂） + 设置页面（#view-settings）与顶栏同源胶囊滑块与卡片系统重设计 */

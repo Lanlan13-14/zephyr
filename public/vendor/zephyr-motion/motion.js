@@ -273,8 +273,35 @@ export function withSettleSafetyGuard(elements, maxMs = 650, onSettle) {
   return finalize;
 }
 
+const springTimings = new Map();
+/**
+ * A spring as a CSS/WAAPI easing, so opacity and transform can run on the
+ * compositor with the same feel as the engine's springs.
+ */
+export function springTiming({ response, damping }) {
+  const key = `${response}/${damping}`;
+  let timing = springTimings.get(key);
+  if (!timing) {
+    const w = (2 * Math.PI) / response;
+    const wd = w * Math.sqrt(Math.max(0, 1 - damping * damping));
+    const at = (t) => (damping >= 1
+      ? 1 - (1 + w * t) * Math.exp(-w * t)
+      : 1 - Math.exp(-damping * w * t) * (Math.cos(wd * t) + (damping * w / wd) * Math.sin(wd * t)));
+    let seconds = response;
+    while (seconds < response * 4 && (Math.abs(1 - at(seconds)) > 0.002 || Math.abs(1 - at(seconds + response / 8)) > 0.002)) seconds += response / 20;
+    const steps = 32;
+    const points = Array.from({ length: steps + 1 }, (_, i) => (i === steps ? 1 : Number(at((seconds * i) / steps).toFixed(4))));
+    const linear = `linear(${points.join(', ')})`;
+    const supported = typeof CSS !== 'undefined' && CSS.supports?.('transition-timing-function', linear);
+    timing = { duration: Math.round(seconds * 1000), easing: supported ? linear : 'cubic-bezier(0.22, 1, 0.36, 1)' };
+    springTimings.set(key, timing);
+  }
+  return timing;
+}
+
 export const Motion = {
   engine,
+  springTiming,
   PRESETS,
   STANDARDS: MOTION_STANDARDS,
 
@@ -5123,75 +5150,89 @@ export const Motion = {
     return true;
   },
 
+  /** Finish a running page transition now, so the page is back in normal flow. */
+  endViewSwitch() { this._viewSwitchEnd?.(); },
+
   /**
-   * Google M3 Emphasized Decelerate / critically-damped (damping: 1.0, zero bounce/overshoot) view transition.
-   * Synchronous frame-0 seed + subtle 6px single-axis micro-glide + non-flashing opacity dissolve (0.76 -> 1.0).
+   * Remember where a view is painted, before the caller hides it. Pass the result
+   * to viewSwitch as `leaving` to let that view fade out in place. `stickyEl` is a
+   * position:sticky child: it loses its scroller once the view is pinned.
    */
-  async viewSwitch(fromViewEl, toViewEl, { dir = 1, axis = 'x', preset = { response: 0.18, damping: 1.0 } } = {}) {
+  captureView(el, clipEl = null, stickyEl = null) {
+    this.endViewSwitch();
+    if (!el || engine.reducedMotion || typeof el.animate !== 'function') return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return null;
+    const zoom = el.offsetWidth ? rect.width / el.offsetWidth : 1;
+    const clip = clipEl?.getBoundingClientRect() || rect;
+    const px = (v) => `${v / zoom}px`;
+    return {
+      el,
+      zoom,
+      stickyEl,
+      stickyTop: stickyEl?.getBoundingClientRect().top,
+      style: {
+        display: getComputedStyle(el).display,
+        left: px(rect.left), top: px(rect.top), width: px(rect.width), height: px(rect.height),
+        'clip-path': `inset(${[clip.top - rect.top, rect.right - clip.right, rect.bottom - clip.bottom, clip.left - rect.left].map((v) => px(Math.max(0, v))).join(' ')})`,
+      },
+    };
+  },
+
+  /**
+   * Page / tab transition: the old page fades out where it was while the new one
+   * springs in along `axis`. Both run on the compositor. Driving this through
+   * inherited custom properties restyled the whole page on every frame.
+   */
+  async viewSwitch(fromViewEl, toViewEl, { dir = 1, axis = 'x', preset = PRESETS.viewSwitch, leaving = null } = {}) {
     if (!toViewEl) return false;
     const isTerminalTarget = toViewEl.id === 'view-terminal';
     const enterEl = isTerminalTarget
       ? (toViewEl.querySelector('#terminalWorkspace') || toViewEl)
       : toViewEl;
-    if (!enterEl) return false;
-
-    if (typeof document !== 'undefined') {
-      document.querySelectorAll('.z-view-entering').forEach((el) => {
-        if (el !== enterEl) {
-          el.classList.remove('z-view-entering');
-          ['--z-view-enter-x', '--z-view-enter-y', '--z-view-enter-scale', '--z-view-enter-alpha'].forEach((k) => {
-            el.style.removeProperty(k);
-          });
-        }
-      });
-    }
+    this.endViewSwitch();
+    if (engine.reducedMotion || typeof enterEl.animate !== 'function') return true;
 
     const token = this._bump(enterEl);
-    const startX = axis === 'x' ? Math.round((dir >= 0 ? 1 : -1) * 6) : 0;
-    const startY = axis === 'y' ? Math.round((dir >= 0 ? 1 : -1) * 6) : 0;
-    const startScale = 1;
-    const startAlpha = isTerminalTarget ? 0.86 : 0.76;
-    const units = {
-      '--z-view-enter-x': 'px',
-      '--z-view-enter-y': 'px',
-      '--z-view-enter-scale': '',
-      '--z-view-enter-alpha': '',
-    };
+    const sign = dir >= 0 ? 1 : -1;
+    const shift = (distance) => (axis === 'x' ? `translate3d(${distance}px, 0, 0)` : `translate3d(0, ${distance}px, 0)`);
+    const { duration, easing } = springTiming(preset);
+    const animations = [];
 
-    this.stop(enterEl, ['--z-view-enter-x', '--z-view-enter-y', '--z-view-enter-scale', '--z-view-enter-alpha']);
     enterEl.classList.add('z-view-entering');
-    enterEl.style.setProperty('--z-view-enter-x', (isTerminalTarget ? 0 : startX) + 'px');
-    enterEl.style.setProperty('--z-view-enter-y', (isTerminalTarget ? 0 : startY) + 'px');
-    enterEl.style.setProperty('--z-view-enter-scale', String(startScale));
-    enterEl.style.setProperty('--z-view-enter-alpha', String(startAlpha));
+    // The terminal keeps its place: moving it would resample live text.
+    const enterFrom = isTerminalTarget ? {} : { transform: shift(sign * 18) };
+    const enterTo = isTerminalTarget ? {} : { transform: 'none' };
+    animations.push(enterEl.animate([{ ...enterFrom, opacity: leaving ? 0 : 0.4 }, { ...enterTo, opacity: 1 }], { duration, easing }));
 
-    this.cssVars(enterEl, {
-      '--z-view-enter-x': isTerminalTarget ? 0 : startX,
-      '--z-view-enter-y': isTerminalTarget ? 0 : startY,
-      '--z-view-enter-scale': startScale,
-      '--z-view-enter-alpha': startAlpha,
-    }, { immediate: true, units });
-
-    const cleanup = () => {
-      if (this._genOf(enterEl) === token) {
-        enterEl.classList.remove('z-view-entering');
-        ['--z-view-enter-x', '--z-view-enter-y', '--z-view-enter-scale', '--z-view-enter-alpha'].forEach((k) => {
-          enterEl.style.removeProperty(k);
-        });
-      }
-    };
-    const guard = withSettleSafetyGuard(enterEl, 300, cleanup);
-    try {
-      await this.cssVars(enterEl, {
-        '--z-view-enter-x': 0,
-        '--z-view-enter-y': 0,
-        '--z-view-enter-scale': 1,
-        '--z-view-enter-alpha': 1,
-      }, { preset, units });
-    } finally {
-      guard();
-      cleanup();
+    if (leaving?.el && leaving.el !== toViewEl) {
+      const { el, style, stickyEl, stickyTop, zoom } = leaving;
+      el.classList.add('z-view-leaving');
+      for (const [name, value] of Object.entries(style)) el.style.setProperty(name, value, 'important');
+      if (stickyEl) stickyEl.style.translate = `0 ${(stickyTop - stickyEl.getBoundingClientRect().top) / zoom}px`;
+      const fade = springTiming(PRESETS.viewLeave);
+      animations.push(el.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: shift(sign * -10) }], { ...fade, fill: 'forwards' }));
     }
+
+    let ended = false;
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      if (this._viewSwitchEnd === end) this._viewSwitchEnd = null;
+      if (leaving?.el) {
+        leaving.el.classList.remove('z-view-leaving');
+        for (const name of Object.keys(leaving.style)) leaving.el.style.removeProperty(name);
+        if (leaving.stickyEl) leaving.stickyEl.style.translate = '';
+      }
+      if (this._genOf(enterEl) === token) enterEl.classList.remove('z-view-entering');
+      for (const animation of animations) animation.cancel();
+    };
+    this._viewSwitchEnd = end;
+    // A hidden tab never finishes an animation; the page must not stay half faded.
+    const timer = setTimeout(end, duration + 120);
+    await Promise.all(animations.map((animation) => animation.finished.catch(() => {})));
+    clearTimeout(timer);
+    end();
     return true;
   },
 
