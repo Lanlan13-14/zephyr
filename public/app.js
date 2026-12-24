@@ -1322,25 +1322,42 @@ function applyTheme(theme, { persist = false, originEl = null, animateCircle = f
 async function toggleTheme(originEl = null) {
     const nextTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     localStorage.setItem('zephyr-theme', nextTheme);
-    const currentAppearance = getAppearance();
-    const updatedAppearance = {
-        ...currentAppearance,
-        colorScheme: currentAppearance.colorScheme || document.documentElement.getAttribute('data-color-scheme') || 'frost',
-        theme: nextTheme,
-        autoThemeEnabled: false,
-    };
-    if (settings && typeof settings === 'object') {
-        settings.appearance = updatedAppearance;
-    }
-    if ($('#autoThemeEnabled')) $('#autoThemeEnabled').checked = false;
+    settings.appearance = { ...getAppearance(), theme: nextTheme, autoThemeEnabled: false };
+    syncThemeModeControls();
     applyTheme(nextTheme, { persist: true, originEl, animateCircle: true });
-    console.debug('[appearance-client]', 'manual theme selected', { theme: nextTheme, colorScheme: updatedAppearance.colorScheme, autoThemeEnabled: false });
-    savePersonalSettings({ appearance: updatedAppearance }).then((saved) => {
-        if (saved) settings = saved;
-        syncOneLaunchAppearance(updatedAppearance);
-    }).catch((err) => {
-        toast(err.message);
-    });
+    console.debug('[appearance-client]', 'manual theme selected', { theme: nextTheme, autoThemeEnabled: false });
+    await saveThemeChoice({ theme: nextTheme, autoThemeEnabled: false });
+}
+function syncThemeModeControls(appearance = getAppearance()) {
+    const auto = appearance.autoThemeEnabled !== false || appearance.theme === 'auto';
+    if ($('#autoThemeEnabled')) $('#autoThemeEnabled').checked = auto;
+    if ($('#themeModeSelect')) {
+        $('#themeModeSelect').value = auto ? 'auto' : (appearance.theme === 'light' ? 'light' : 'dark');
+        syncToggleSelectFace($('#themeModeSelect'));
+    }
+}
+/* Colour scheme and light/dark apply to the whole page the moment they are
+ * picked, so they are saved at that moment too. They used to look saved but
+ * were only written by the form's button. */
+async function saveThemeChoice(patch) {
+    const stored = { ...storedAppearance };
+    try {
+        await savePersonalSettings({ appearance: patch });
+        storedAppearance = { ...storedAppearance, ...patch };
+        syncOneLaunchAppearance();
+    } catch (err) {
+        const restored = Object.fromEntries(Object.keys(patch).map((key) => [key, stored[key]]));
+        settings.appearance = { ...getAppearance(), ...restored };
+        try { localStorage.removeItem('zephyr-theme'); } catch {}
+        applyTheme(getPreferredTheme());
+        applyGlobalWallpaper(getAppearance());
+        syncThemeModeControls();
+        if ($('#colorSchemeSelect')) {
+            $('#colorSchemeSelect').value = getAppearance().colorScheme || 'frost';
+            syncToggleSelectFace($('#colorSchemeSelect'));
+        }
+        toast(t('未能保存，已恢复原设置：{message}', { message: err.message }));
+    }
 }
 function escapeHtml(str) { return String(str || '').replace(/[&<>"]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m])); }
 /* `compact` drops One's "One" wordmark, for marks rendered small.
@@ -1574,8 +1591,46 @@ function normalizeRdpDefaultQuality(value) {
     const mode = String(value || '').toLowerCase();
     return ['balanced', 'performance', 'quality'].includes(mode) ? mode : 'balanced';
 }
+/* What an account may override. Sending the merged object instead made the
+ * strict validator refuse the whole section over one platform-only field. */
+const PERSONAL_APPEARANCE_KEYS = [
+    'ipProtection', 'colorScheme', 'autoThemeEnabled', 'theme', 'customThemeMode', 'customColors', 'customCss',
+    'globalBackground', 'terminalBackground', 'terminalFontColor', 'terminalFontColors',
+    'terminalSolidBgColors', 'terminalSelection', 'rdp',
+];
+function personalAppearancePatch(appearance) {
+    const patch = {};
+    for (const key of PERSONAL_APPEARANCE_KEYS) if (appearance[key] !== undefined) patch[key] = appearance[key];
+    if (patch.rdp) {
+        const { defaultResolution, defaultQuality, defaultFps } = patch.rdp;
+        patch.rdp = { defaultResolution, defaultQuality, defaultFps };
+    }
+    return patch;
+}
+/** Write the account's own layer first, then the platform defaults for admins.
+ * The account layer wins on load, so a failure there is a failed save. */
+async function storeAppearance(appearance) {
+    const saved = await savePersonalSettings({ appearance: personalAppearancePatch(appearance) });
+    settings = { ...settings, ...saved, appearance: { ...getAppearance(), ...(saved.appearance || {}) } };
+    if (myIdentity.role === 'admin') {
+        const { uiScale: _personalOnly, ...platform } = appearance;
+        const platformSaved = await savePlatformSettings('appearance', { appearance: platform });
+        settings = { ...platformSaved, appearance: { ...(platformSaved.appearance || {}), ...appearance } };
+    }
+    storedAppearance = { ...getAppearance() };
+    setPersonalisationDirty('appearanceForm', false);
+}
 async function saveAppearance(e) {
     e.preventDefault();
+    try {
+        await submitAppearance();
+    } catch (err) {
+        // The edits stay in the form and stay marked, so nothing is lost.
+        setPersonalisationDirty('appearanceForm', true);
+        toast(t('个性化设置未能保存：{message}', { message: err.message }));
+    }
+}
+async function submitAppearance() {
     const previous = getAppearance();
     const colorScheme = $('#colorSchemeSelect')?.value || previous.colorScheme || 'frost';
     const autoThemeEnabled = $('#autoThemeEnabled').checked;
@@ -1642,18 +1697,7 @@ async function saveAppearance(e) {
             defaultFps: Number($('#rdpDefaultFps')?.value || previous.rdp?.defaultFps || 30),
         },
     };
-    if (myIdentity.role === 'admin') {
-        settings = await savePlatformSettings('appearance', { appearance });
-        // The loader merges the per-user override ON TOP of the platform value,
-        // so a platform-only write is discarded on the next reload and the theme
-        // snaps back to whatever the override still says. Write both.
-        const { brandName: _bn, brandIcon: _bi, customJs: _cj, ...personalAppearance } = appearance;
-        await savePersonalSettings({ appearance: personalAppearance }).catch(() => {});
-        settings.appearance = { ...(settings.appearance || {}), ...appearance };
-    } else {
-        const { brandName, brandIcon, customJs, ...personalAppearance } = appearance;
-        settings = await savePersonalSettings({ appearance: personalAppearance });
-    }
+    await storeAppearance(appearance);
     localStorage.removeItem('zephyr-theme');
     if (!autoThemeEnabled) localStorage.setItem('zephyr-theme', theme);
     applyIpProtectionState(ipProtEnabled, settings);
@@ -1671,13 +1715,18 @@ async function saveAppearance(e) {
     toast(t('个性化设置已保存'));
 }
 async function resetAppearance() {
-    const appearance = { ...getAppearance(), brandName: defaultBrandName(), brandIcon: DEFAULT_BRAND_ICON, colorScheme: 'frost', customCss: '', customJs: '', globalBackground: { type: 'none', url: '', fit: 'cover', opacity: 0.45, blur: 0 }, globalBackground: { type: 'none', url: '', fit: 'cover', opacity: 0.45, blur: 0 }, globalBackground: { type: 'none', url: '', fit: 'cover', opacity: 0.45, blur: 0 }, globalBackground: { type: 'none', url: '', fit: 'cover', opacity: 0.45, blur: 0 }, terminalBackground: { type: 'none', url: '', fit: 'cover', opacity: 0.35, blur: 0 }, terminalFontColor: '', terminalFontColors: { dark: '', light: '' }, terminalSolidBgColors: { dark: '', light: '' }, terminalSelection: { bg: { dark: '', light: '' }, fg: { dark: '', light: '' } }, rdp: { defaultResolution: '1920x1080', defaultQuality: 'balanced', defaultFps: 60 } };
-    if (myIdentity.role === 'admin') {
-        settings = await savePlatformSettings('appearance', { appearance });
-    } else {
-        const { brandName, brandIcon, customJs, ...personalAppearance } = appearance;
-        settings = await savePersonalSettings({ appearance: personalAppearance });
-    }
+    const appearance = {
+        ...getAppearance(),
+        brandName: defaultBrandName(), brandIcon: DEFAULT_BRAND_ICON,
+        colorScheme: 'frost', customCss: '', customJs: '',
+        globalBackground: { type: 'none', url: '', fit: 'cover', opacity: 0.45, blur: 0 },
+        terminalBackground: { type: 'none', url: '', fit: 'cover', opacity: 0.35, blur: 0 },
+        terminalFontColor: '', terminalFontColors: { dark: '', light: '' },
+        terminalSolidBgColors: { dark: '', light: '' },
+        terminalSelection: { bg: { dark: '', light: '' }, fg: { dark: '', light: '' } },
+        rdp: { defaultResolution: '1920x1080', defaultQuality: 'balanced', defaultFps: 60 },
+    };
+    await storeAppearance(appearance);
     $('#brandIconFile').value = '';
     applyAppearance(settings.appearance || appearance);
     applyTheme(getPreferredTheme());
@@ -1685,7 +1734,8 @@ async function resetAppearance() {
     toast(t('名称和图标已重置'));
 }
 
-function syncAppearanceSchemeControls(appearance = getAppearance()) {
+function syncAppearanceSchemeControls(explicit = null) {
+    const appearance = explicit || getAppearance();
     const scheme = appearance.colorScheme || 'frost';
     const colorSelect = $('#colorSchemeSelect');
     if (colorSelect) colorSelect.value = scheme;
@@ -1693,14 +1743,21 @@ function syncAppearanceSchemeControls(appearance = getAppearance()) {
     if (customPanel) customPanel.classList.toggle('force-hidden', scheme !== 'custom');
     // Appearance hint text was removed from the settings form.
     if ($('#themeModeSelect')) $('#themeModeSelect').value = appearance.autoThemeEnabled !== false || appearance.theme === 'auto' ? 'auto' : (appearance.theme === 'light' ? 'light' : 'dark');
-    if ($('#customThemeMode')) $('#customThemeMode').value = appearance.customThemeMode || 'dark';
-    const colors = normalizeCustomThemeColors(appearance.customColors || {});
-    Object.keys(DEFAULT_CUSTOM_THEME_COLORS).forEach((key) => {
-        const input = document.querySelector(`[data-custom-color="${key}"]`);
-        if (input) setColorPickerValue(input, colors[key]);
-    });
-    if ($('#customCssInput')) $('#customCssInput').value = appearance.customCss || '';
-    if ($('#customJsInput')) $('#customJsInput').value = appearance.customJs || '';
+    // Theme changes call this without an argument. They must not refill fields the
+    // user has edited and not saved yet.
+    const edited = personalisationDirty.has('appearanceForm');
+    if (!edited) {
+        if ($('#customThemeMode')) $('#customThemeMode').value = appearance.customThemeMode || 'dark';
+        const colors = normalizeCustomThemeColors(appearance.customColors || {});
+        Object.keys(DEFAULT_CUSTOM_THEME_COLORS).forEach((key) => {
+            const input = document.querySelector(`[data-custom-color="${key}"]`);
+            if (input) setColorPickerValue(input, colors[key]);
+        });
+        if ($('#customCssInput')) $('#customCssInput').value = appearance.customCss || '';
+        if ($('#customJsInput')) $('#customJsInput').value = appearance.customJs || '';
+    } else if (!explicit) {
+        return;
+    }
     const gbg = appearance.globalBackground || {};
     const gbgType = gbg.type || 'none';
     if ($('#defaultGlobalWallpaperToggle')) {
@@ -1745,6 +1802,7 @@ function syncAppearanceSchemeControls(appearance = getAppearance()) {
     if ($('#terminalBgOpacityValue')) $('#terminalBgOpacityValue').textContent = formatSteplessPercent(bg.opacity, 0.35);
     if ($('#terminalBgBlur')) $('#terminalBgBlur').value = String(bg.blur ?? 0);
     if ($('#terminalBgBlurValue')) $('#terminalBgBlurValue').textContent = formatSteplessBlurPx(bg.blur, 0);
+    if (edited) return;
     const terminalColors = normalizeTerminalFontColors(appearance);
     const terminalFontEnabled = !!terminalColors.dark;
     if ($('#terminalFontColorEnabled')) $('#terminalFontColorEnabled').checked = terminalFontEnabled;
@@ -2020,10 +2078,18 @@ function setupAppearanceControls() {
         settings.appearance = appearance;
         applyTheme(getPreferredTheme());
         applyGlobalWallpaper(appearance);
-        syncAppearanceSchemeControls(appearance);
+        syncAppearanceSchemeControls();
+        void saveThemeChoice({ colorScheme: appearance.colorScheme });
     });
-    $('#themeModeSelect')?.addEventListener('change', () => { const mode = $('#themeModeSelect').value; settings.appearance = { ...getAppearance(), theme: mode, autoThemeEnabled: mode === 'auto' }; if ($('#autoThemeEnabled')) $('#autoThemeEnabled').checked = mode === 'auto'; applyTheme(getPreferredTheme()); });
-    $('#autoThemeEnabled')?.addEventListener('change', () => { const auto = $('#autoThemeEnabled').checked; const mode = auto ? 'auto' : ($('#themeModeSelect')?.value === 'light' ? 'light' : 'dark'); settings.appearance = { ...getAppearance(), theme: mode, autoThemeEnabled: auto }; if ($('#themeModeSelect')) $('#themeModeSelect').value = mode; applyTheme(getPreferredTheme()); });
+    const pickThemeMode = (mode) => {
+        const patch = { theme: mode, autoThemeEnabled: mode === 'auto' };
+        settings.appearance = { ...getAppearance(), ...patch };
+        syncThemeModeControls();
+        applyTheme(getPreferredTheme());
+        void saveThemeChoice(patch);
+    };
+    $('#themeModeSelect')?.addEventListener('change', () => pickThemeMode($('#themeModeSelect').value));
+    $('#autoThemeEnabled')?.addEventListener('change', () => pickThemeMode($('#autoThemeEnabled').checked ? 'auto' : (document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark')));
     $('#customThemeMode')?.addEventListener('change', () => { settings.appearance = { ...getAppearance(), customThemeMode: $('#customThemeMode').value }; applyTheme(getPreferredTheme()); });
     $$('.custom-color-grid [data-custom-color]').forEach((input) => input.addEventListener('input', () => {
         settings.appearance = { ...getAppearance(), colorScheme: 'custom', customColors: readCustomThemeColors() };
@@ -2840,6 +2906,9 @@ function bindTerminalShelfCollapse() {
     }, true);
 }
 
+/* All pages scroll in one container; without this a page opened at the previous
+ * page's scroll position. */
+const viewScrollTops = new Map();
 function applySwitchViewCore(name, { enteringAnimated = false } = {}) {
     const target = name === 'ai' ? 'dashboard' : name;
     const prevTabEl = document.querySelector('.main-nav .nav-tabs .nav-tab.active');
@@ -2857,6 +2926,15 @@ function applySwitchViewCore(name, { enteringAnimated = false } = {}) {
     rememberLastAppView(target);
     if (target !== 'notes') notesController?.leave?.().catch(() => {});
     if (target !== 'remote') remoteExecTools?.leave?.();
+    window.Motion?.endViewSwitch?.();
+    const mainEl = document.querySelector('.app-main');
+    const switching = Boolean(prevViewEl) && prevViewId !== target;
+    // Terminal, remote and notes lay themselves out by script while active, so
+    // only the plain pages can stay on screen for their own fade-out.
+    const leavingView = switching && !enteringAnimated && ['dashboard', 'activity', 'settings'].includes(prevViewId)
+        ? window.Motion?.captureView?.(prevViewEl, mainEl, prevViewEl.querySelector('.settings-menu')) || null
+        : null;
+    if (switching) viewScrollTops.set(prevViewId, mainEl?.scrollTop || 0);
     $$('.nav-tab').forEach((b) => b.classList.toggle('active', b.dataset.view === target));
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${target}`));
     const nextTabEl = document.querySelector('.main-nav .nav-tabs .nav-tab.active');
@@ -2906,9 +2984,6 @@ function applySwitchViewCore(name, { enteringAnimated = false } = {}) {
             document.body.classList.remove('terminal-mode-entering');
             syncTerminalSmartbarTop();
             syncTerminalShelfLineState();
-/* All pages scroll in one container; without this a page opened at the previous
- * page's scroll position. */
-const viewScrollTops = new Map();
             try {
                 const nav = document.querySelector('.main-nav');
                 if (nav) {
@@ -2926,15 +3001,6 @@ const viewScrollTops = new Map();
         notesController?.activate?.().catch((err) => toast(err.message || t('加载笔记失败')));
     }
     if (target === 'remote') {
-    window.Motion?.endViewSwitch?.();
-    const mainEl = document.querySelector('.app-main');
-    const switching = Boolean(prevViewEl) && prevViewId !== target;
-    // Terminal, remote and notes lay themselves out by script while active, so
-    // only the plain pages can stay on screen for their own fade-out.
-    const leavingView = switching && !enteringAnimated && ['dashboard', 'activity', 'settings'].includes(prevViewId)
-        ? window.Motion?.captureView?.(prevViewEl, mainEl, prevViewEl.querySelector('.settings-menu')) || null
-        : null;
-    if (switching) viewScrollTops.set(prevViewId, mainEl?.scrollTop || 0);
         try {
             renderRemoteServers();
             renderRemoteWorkspace({ animateAvoidance: false });
@@ -2942,8 +3008,9 @@ const viewScrollTops = new Map();
         } catch (_) {}
     }
     const nextViewEl = document.getElementById(`view-${target}`);
+    if (switching && mainEl) mainEl.scrollTop = viewScrollTops.get(target) || 0;
     if (prevViewId && prevViewId !== target && !enteringAnimated && nextViewEl && window.Motion?.viewSwitch) {
-        const viewOrder = ['dashboard', 'activity', 'terminal', 'remote', 'notes', 'settings'];
+        const viewOrder = window.ZephyrDisplayPrefs.state.navOrder;
         const fromIdx = viewOrder.indexOf(prevViewId);
         const toIdx = viewOrder.indexOf(target);
         const viewDir = (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) ? (toIdx > fromIdx ? 1 : -1) : 1;
@@ -3008,7 +3075,6 @@ function getTerminalWorkspaceStageMetrics() {
     }
     const wsLeft = aiLeftW;
     const wsRight = aiRightW;
-    if (switching && mainEl) mainEl.scrollTop = viewScrollTops.get(target) || 0;
     const wsWidth = Math.max(320, vw - wsLeft - wsRight);
     return { vw, vh, wsLeft, wsRight, wsWidth };
 }
@@ -4068,6 +4134,7 @@ const CONNECTION_FILTER_KEY = 'zephyr.connection.filters.v1';
  * Only this page's existing motion engine is supplied as an optional hook. */
 const TOGGLE_SELECT_IDS = [
     'protocolFilter', 'tagFilter', 'sortSelect', 'captchaProvider',
+    'navPositionSelect', 'startupViewSelect', 'uiScaleSelect', 'terminalFontSizeSelect',
     'colorSchemeSelect', 'themeModeSelect', 'globalBgSource', 'globalBgFit',
     'terminalBgSource', 'terminalBgFit', 'terminalMaxWindows',
     'terminalSmartbarOrder', 'terminalShortcutPlatform', 'languageSelect',
@@ -4079,6 +4146,7 @@ const TOGGLE_SELECT_IDS = [
 ];
 const MOTION_FILTER_SELECT_IDS = [
     'protocolFilter', 'tagFilter', 'sortSelect', 'captchaProvider',
+    'navPositionSelect', 'startupViewSelect', 'uiScaleSelect', 'terminalFontSizeSelect',
     'colorSchemeSelect', 'themeModeSelect', 'terminalBgSource', 'terminalBgFit',
     'terminalMaxWindows', 'terminalSmartbarOrder', 'terminalShortcutPlatform',
     'connProtocol', 'connSshKey', 'connEncoding', 'connRoute', 'connIcon',
@@ -16493,11 +16561,243 @@ function bindRemoteWorkspaceEvents() {
 async function legacyRemoteExecute(e) { e.preventDefault(); const ids = $$('#remoteServerList input:checked').map((i) => i.value); try { $('#remoteResults').innerHTML = `<div class="empty-card">${t('执行中...')}</div>`; const data = await api('/api/remote-execute', { method: 'POST', body: JSON.stringify({ connectionIds: ids, command: $('#remoteCommand').value, timeoutSeconds: Number($('#remoteTimeout').value) || 30 }) }); $('#remoteResults').innerHTML = data.results.map((r) => `<article class="result-card ${r.success ? 'ok' : 'fail'}"><h3>${escapeHtml(r.name)} <span>${escapeHtml(r.status)} · ${r.durationMs}ms</span></h3>${r.error ? `<p class="error-text">${escapeHtml(r.error)}</p>` : ''}<pre>${escapeHtml(r.stdout || '')}</pre>${r.stderr ? `<pre class="stderr">${escapeHtml(r.stderr)}</pre>` : ''}</article>`).join(''); await loadConnections(); } catch (err) { toast(err.message); } }
 
 
+function canonicalSetting(value) {
+    if (Array.isArray(value)) return value.map(canonicalSetting);
+    if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalSetting(value[key])]));
+    }
+    return value ?? null;
+}
+/** A save counts only if the server stored exactly what was sent. */
+function assertSettingsStored(patch, result) {
+    const failed = [...(result.rejected || [])];
+    for (const section of ['appearance', 'terminal', 'workspace']) {
+        for (const [key, sent] of Object.entries(patch[section] || {})) {
+            if (key === 'shortcuts') continue; // normalised by the server
+            const stored = result.overrides?.[section]?.[key];
+            if (JSON.stringify(canonicalSetting(stored)) !== JSON.stringify(canonicalSetting(sent))) failed.push(`${section}.${key}`);
+        }
+    }
+    if (failed.length) throw new Error(t('以下设置未写入：{keys}', { keys: [...new Set(failed)].join(', ') }));
+}
 async function savePersonalSettings(patch) {
     settingsLoadGeneration += 1;
     const result = await api('/api/me/settings', { method: 'PUT', body: JSON.stringify(patch) });
     personalSettingsOverrides = result.overrides || personalSettingsOverrides;
+    assertSettingsStored(patch, result);
     return result.settings || settings;
+}
+
+/* Unsaved edits. A settings reload (another tab or device changed something)
+ * used to refill the forms and throw these edits away without a word. */
+let storedAppearance = {};
+const personalisationDirty = new Set();
+const AUTOSAVED_CONTROLS = '#displayPrefs, #ipProtectionToggle, #sessionPersistenceEnabled, #colorSchemeSelect, #themeModeSelect, #autoThemeEnabled';
+function setPersonalisationDirty(formId, dirty) {
+    if (dirty) personalisationDirty.add(formId);
+    else personalisationDirty.delete(formId);
+    $('#appearanceUnsavedHint')?.classList.toggle('force-hidden', !personalisationDirty.has('appearanceForm'));
+}
+function trackPersonalisationEdits() {
+    for (const formId of ['appearanceForm', 'terminalLayoutForm']) {
+        const mark = (event) => {
+            if (!event.target.closest(AUTOSAVED_CONTROLS)) setPersonalisationDirty(formId, true);
+        };
+        document.getElementById(formId)?.addEventListener('input', mark);
+        document.getElementById(formId)?.addEventListener('change', mark);
+    }
+}
+
+/* ── Menu order and position, startup view, font scale ── */
+const NAV_VIEW_LABELS = { dashboard: '仪表盘', terminal: '终端', activity: '活动', remote: '批量执行', notes: '笔记', settings: '设置' };
+const DISPLAY_PREF_SECTIONS = ['workspace', 'appearance', 'terminal'];
+let displayPrefsDraft = null; // edits not confirmed by the server yet
+let displayPrefsSaving = 0;
+let displayPrefsQueue = Promise.resolve();
+
+function withDisplayPatch(base, patch) {
+    if (!patch) return base;
+    const next = { ...base };
+    for (const section of DISPLAY_PREF_SECTIONS) if (patch[section]) next[section] = { ...(base[section] || {}), ...patch[section] };
+    return next;
+}
+function setSelectOptions(select, options, value) {
+    const key = JSON.stringify(options);
+    if (select.dataset.optionsKey !== key) {
+        select.dataset.optionsKey = key;
+        select.replaceChildren(...options.map(([optionValue, label]) => new Option(label, optionValue)));
+    }
+    select.value = value;
+    syncToggleSelectFace(select);
+}
+function renderNavOrderList(order = window.ZephyrDisplayPrefs.state.navOrder) {
+    const list = $('#navOrderList');
+    if (!list || list.querySelector('.dragging')) return;
+    const views = order.filter((view) => NAV_VIEW_LABELS[view]); // AI opens from its own button
+    list.innerHTML = views.map((view, index) => {
+        const label = t(NAV_VIEW_LABELS[view]);
+        const off = view === 'notes' && !isNotesEnabled() ? `<small>${t('未启用')}</small>` : '';
+        return `<li class="nav-order-item" data-view="${view}">
+            <span class="nav-order-grip" data-nav-order-grip aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></span>
+            <span class="nav-order-name">${label}${off}</span>
+            <button type="button" class="nav-order-move" data-nav-order-move="-1" aria-label="${escapeAttr(t('上移：{name}', { name: label }))}" ${index === 0 ? 'disabled' : ''}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg></button>
+            <button type="button" class="nav-order-move" data-nav-order-move="1" aria-label="${escapeAttr(t('下移：{name}', { name: label }))}" ${index === views.length - 1 ? 'disabled' : ''}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
+        </li>`;
+    }).join('');
+    const isDefault = window.ZephyrDisplayPrefs.NAV_VIEWS.every((view, index) => order[index] === view);
+    if ($('#resetNavOrderBtn')) $('#resetNavOrderBtn').disabled = isDefault;
+}
+/* Title, icon and custom JS belong to the platform. The server drops them from an
+ * account's save, so letting an account edit them looked like a lost setting. */
+function syncPlatformOnlyAppearance() {
+    const locked = myIdentity.role !== 'admin';
+    for (const id of ['brandNameInput', 'brandIconFile', 'customJsInput']) if (document.getElementById(id)) document.getElementById(id).disabled = locked;
+    $('#platformAppearanceHint')?.classList.toggle('force-hidden', !locked);
+}
+function renderDisplayPreferences() {
+    const prefs = window.ZephyrDisplayPrefs;
+    if (!$('#displayPrefs')) return;
+    syncPlatformOnlyAppearance();
+    renderNavOrderList();
+    for (const [id, value] of [['navPositionSelect', prefs.state.navPosition], ['startupViewSelect', prefs.state.startupView]]) {
+        $(`#${id}`).value = value;
+        syncToggleSelectFace($(`#${id}`));
+    }
+    const percent = (scale) => `${Math.round(scale * 100)}%`;
+    const scales = [...new Set([0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5, ...(typeof prefs.state.uiScale === 'number' ? [prefs.state.uiScale] : [])])].sort((a, b) => a - b);
+    setSelectOptions($('#uiScaleSelect'), [['auto', t('自动（当前屏幕 {value}）', { value: percent(prefs.autoScale(prefs.environment())) })], ...scales.map((scale) => [String(scale), percent(scale)])], String(prefs.state.uiScale));
+    const sizes = Array.from({ length: 19 }, (_, index) => 10 + index);
+    const size = prefs.terminalFontSize();
+    const manual = typeof prefs.state.terminalFontSize === 'number' || size !== prefs.autoTerminalFontSize();
+    setSelectOptions($('#terminalFontSizeSelect'), [['auto', t('自动（当前屏幕 {value}）', { value: `${prefs.autoTerminalFontSize()}px` })], ...sizes.map((px) => [String(px), `${px}px`])], manual ? String(size) : 'auto');
+}
+function setDisplayPrefsStatus(text, state = '') {
+    const status = $('#displayPrefsStatus');
+    if (!status) return;
+    status.textContent = text;
+    status.dataset.state = state;
+}
+function adoptDisplaySettings(saved) {
+    settings = { ...settings };
+    for (const [section, keys] of [['workspace', ['navOrder', 'navPosition', 'startupView']], ['appearance', ['uiScale']], ['terminal', ['fontSize']]]) {
+        settings[section] = { ...(settings[section] || {}) };
+        for (const key of keys) settings[section][key] = saved?.[section]?.[key];
+    }
+    window.ZephyrDisplayPrefs.update(settings);
+    renderDisplayPreferences();
+}
+/** Apply at once, save in order, and return to the stored values if a save fails. */
+function saveDisplayPreferences(patch) {
+    const before = displayPrefsDraft ? null : settings;
+    displayPrefsDraft = withDisplayPatch(displayPrefsDraft || {}, patch);
+    settings = withDisplayPatch(settings, patch);
+    window.ZephyrDisplayPrefs.update(settings);
+    renderDisplayPreferences();
+    if (patch.terminal) broadcastTerminalSettings({ fontSize: patch.terminal.fontSize });
+    setDisplayPrefsStatus(t('正在保存…'));
+    displayPrefsSaving += 1;
+    displayPrefsQueue = displayPrefsQueue.then(async () => {
+        try {
+            const saved = await savePersonalSettings(patch);
+            displayPrefsSaving -= 1;
+            if (displayPrefsSaving) return;
+            displayPrefsDraft = null;
+            adoptDisplaySettings(saved);
+            setDisplayPrefsStatus(t('已保存'), 'saved');
+        } catch (err) {
+            displayPrefsSaving -= 1;
+            if (!displayPrefsSaving) displayPrefsDraft = null;
+            const stored = await api('/api/me/settings').then((data) => data.settings, () => before);
+            if (stored) adoptDisplaySettings(withDisplayPatch(stored, displayPrefsDraft));
+            if (patch.terminal) broadcastTerminalSettings({ fontSize: settings.terminal?.fontSize ?? null });
+            setDisplayPrefsStatus(t('未保存，已恢复原设置'), 'error');
+            toast(t('未能保存，已恢复原设置：{message}', { message: err.message }));
+        }
+    });
+    return displayPrefsQueue;
+}
+function saveNavOrder(views) {
+    // Views that are not listed (AI) keep their place next to their neighbours.
+    const order = window.ZephyrDisplayPrefs.normalizeNavOrder(views);
+    return saveDisplayPreferences({ workspace: { navOrder: order } });
+}
+function navOrderFromList() { return $$('#navOrderList > .nav-order-item').map((item) => item.dataset.view); }
+function bindNavOrderDrag(list) {
+    list.addEventListener('pointerdown', (event) => {
+        const grip = event.target.closest('[data-nav-order-grip]');
+        if (!grip || event.button) return;
+        event.preventDefault();
+        const item = grip.closest('.nav-order-item');
+        const before = navOrderFromList().join();
+        const origin = item.offsetTop;
+        const zoom = (item.getBoundingClientRect().height / item.offsetHeight) || 1;
+        grip.setPointerCapture(event.pointerId);
+        item.classList.add('dragging');
+        /* The neighbour moves, never the dragged row: re-inserting the row would
+         * drop its pointer capture. */
+        const step = (neighbour, reference, distance) => {
+            list.insertBefore(neighbour, reference);
+            neighbour.animate?.([{ transform: `translateY(${distance}px)` }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+        };
+        const move = (e) => {
+            const top = origin + (e.clientY - event.clientY) / zoom;
+            const centre = top + item.offsetHeight / 2;
+            for (let prev = item.previousElementSibling; prev && centre < prev.offsetTop + prev.offsetHeight / 2; prev = item.previousElementSibling) {
+                step(prev, item.nextSibling, -item.offsetHeight);
+            }
+            for (let next = item.nextElementSibling; next && centre > next.offsetTop + next.offsetHeight / 2; next = item.nextElementSibling) {
+                step(next, item, item.offsetHeight);
+            }
+            item.style.transform = `translateY(${top - item.offsetTop}px)`;
+        };
+        const end = (e) => {
+            grip.removeEventListener('pointermove', move);
+            grip.removeEventListener('pointerup', end);
+            grip.removeEventListener('pointercancel', end);
+            item.classList.remove('dragging');
+            item.style.transform = '';
+            const after = navOrderFromList();
+            if (e.type === 'pointerup' && after.join() !== before) void saveNavOrder(after);
+            else renderNavOrderList();
+        };
+        grip.addEventListener('pointermove', move);
+        grip.addEventListener('pointerup', end);
+        grip.addEventListener('pointercancel', end);
+    });
+}
+function bindDisplayPreferences() {
+    const list = $('#navOrderList');
+    if (!list) return;
+    bindNavOrderDrag(list);
+    list.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-nav-order-move]');
+        if (!button) return;
+        const views = navOrderFromList();
+        const view = button.closest('.nav-order-item').dataset.view;
+        const from = views.indexOf(view);
+        const to = from + Number(button.dataset.navOrderMove);
+        if (to < 0 || to >= views.length) return;
+        views.splice(to, 0, views.splice(from, 1)[0]);
+        void saveNavOrder(views);
+        const row = list.querySelector(`[data-view="${view}"]`);
+        (row?.querySelector(`[data-nav-order-move="${button.dataset.navOrderMove}"]:not(:disabled)`) || row?.querySelector('.nav-order-move:not(:disabled)'))?.focus();
+    });
+    $('#resetNavOrderBtn')?.addEventListener('click', () => void saveDisplayPreferences({ workspace: { navOrder: null } }));
+    $('#navPositionSelect').addEventListener('change', (e) => void saveDisplayPreferences({ workspace: { navPosition: e.target.value } }));
+    $('#startupViewSelect').addEventListener('change', (e) => void saveDisplayPreferences({ workspace: { startupView: e.target.value } }));
+    const scaled = (value) => (value === 'auto' ? 'auto' : Number(value));
+    $('#uiScaleSelect').addEventListener('change', (e) => void saveDisplayPreferences({ appearance: { uiScale: scaled(e.target.value) } }));
+    $('#terminalFontSizeSelect').addEventListener('change', (e) => void saveDisplayPreferences({ terminal: { fontSize: scaled(e.target.value) } }));
+    window.addEventListener('zephyr:display-scale', renderDisplayPreferences);
+    // The A-/A+ buttons in a terminal save the same preference.
+    window.addEventListener('message', (event) => {
+        if (event.origin !== location.origin || event.data?.source !== 'zephyr-terminal' || event.data.type !== 'terminal-font-size-saved') return;
+        const fontSize = Number(event.data.fontSize);
+        settings = withDisplayPatch(settings, { terminal: { fontSize } });
+        window.ZephyrDisplayPrefs.setTerminalFontSize(fontSize);
+        renderDisplayPreferences();
+        broadcastTerminalSettings({ fontSize });
+    });
 }
 
 async function savePlatformSettings(section, patch) {
@@ -16558,7 +16858,10 @@ async function loadSettings() {
     }
     if (generation !== settingsLoadGeneration) return settings;
     personalSettingsOverrides = nextPersonalSettingsOverrides;
-    settings = nextSettings;
+    const appearanceDraft = personalisationDirty.has('appearanceForm') ? getAppearance() : null;
+    storedAppearance = { ...(nextSettings.appearance || {}) };
+    settings = withDisplayPatch(nextSettings, displayPrefsDraft);
+    window.ZephyrDisplayPrefs.update(settings);
     const serverIpProt = typeof settings?.appearance?.ipProtection === 'boolean'
         ? settings.appearance.ipProtection
         : (typeof settings?.ipProtection === 'boolean' ? settings.ipProtection : null);
@@ -16587,19 +16890,23 @@ async function loadSettings() {
         else localStorage.setItem('zephyr.sessionPersistence.disabled', '1');
     } catch {}
     if ($('#sessionPersistenceEnabled')) $('#sessionPersistenceEnabled').checked = isSessionPersistenceEnabled();
-    $('#terminalMaxWindows').value = String(getConfiguredTerminalMaxWindows());
-    if ($('#terminalAllowLigatures')) $('#terminalAllowLigatures').checked = !!(settings?.terminal?.allowLigatures);
-    $('#terminalMinimizedKeepAlive').value = String(getConfiguredMinimizedKeepAlive());
-    $('#terminalSmartbarOrder').value = getTerminalSmartbarOrder();
-    $('#terminalShortcutPlatform').value = getTerminalShortcutPlatform();
+    if (!personalisationDirty.has('terminalLayoutForm')) {
+        $('#terminalMaxWindows').value = String(getConfiguredTerminalMaxWindows());
+        if ($('#terminalAllowLigatures')) $('#terminalAllowLigatures').checked = !!(settings?.terminal?.allowLigatures);
+        $('#terminalMinimizedKeepAlive').value = String(getConfiguredMinimizedKeepAlive());
+        $('#terminalSmartbarOrder').value = getTerminalSmartbarOrder();
+        $('#terminalShortcutPlatform').value = getTerminalShortcutPlatform();
+    }
     ensureTerminalShortcutSettings()?.refresh?.();
     remoteExecTools?.refresh?.();
     settings.appearance = { brandName: defaultBrandName(), brandIcon: DEFAULT_BRAND_ICON, theme: 'auto', autoThemeEnabled: true, colorScheme: 'frost', customThemeMode: 'dark', customColors: normalizeCustomThemeColors(), customCss: '', customJs: '', globalBackground: { type: 'none', url: '', fit: 'cover', opacity: 0.45, blur: 0 }, terminalBackground: { type: 'none', url: '', fit: 'cover', opacity: 0.35, blur: 0 }, terminalFontColor: '', terminalFontColors: { dark: '', light: '' }, terminalSolidBgColors: { dark: '', light: '' }, terminalSelection: { bg: { dark: '', light: '' }, fg: { dark: '', light: '' } }, ...(settings.appearance || {}) };
     settings.ai = normalizeAiSettings(settings.ai || {});
-    applyAppearance(settings.appearance);
+    if (appearanceDraft) settings.appearance = appearanceDraft;
+    else applyAppearance(settings.appearance);
     applyTheme(getPreferredTheme());
     renderAiSettingsForm();
     renderNotesToggle();
+    renderDisplayPreferences();
     await loadSecurityStatus(); await loadSecurityLists(); loadWebDavSettings();
     // Settings values filled into native selects — refresh toggle faces / wrap new ones.
     enhanceAllToggleSelects();
@@ -16835,19 +17142,28 @@ async function testMail() {
 }
 async function saveTerminalLayout(e) {
     e.preventDefault();
+    try {
+        await submitTerminalLayout();
+    } catch (err) {
+        toast(t('终端布局未能保存：{message}', { message: err.message }));
+    }
+}
+async function submitTerminalLayout() {
     const maxWindows = Math.min(4, Math.max(1, Number($('#terminalMaxWindows').value) || 4));
     const rawKeepAlive = Number($('#terminalMinimizedKeepAlive').value);
     const minimizedKeepAlive = rawKeepAlive === -1 ? -1 : Math.max(0, Math.floor(Number.isFinite(rawKeepAlive) ? rawKeepAlive : 0));
     const smartbarOrder = $('#terminalSmartbarOrder').value === 'new-first' ? 'new-first' : 'old-first';
     const shortcutPlatformRaw = $('#terminalShortcutPlatform').value;
     const shortcutPlatform = ['auto', 'windows', 'mac'].includes(shortcutPlatformRaw) ? shortcutPlatformRaw : 'auto';
+    const allowLigatures = !!$('#terminalAllowLigatures')?.checked;
+    const saved = await savePersonalSettings({ terminal: { maxWindows, minimizedKeepAlive, smartbarOrder, shortcutPlatform, allowLigatures } });
+    settings = { ...settings, terminal: { ...(settings.terminal || {}), ...(saved.terminal || {}) } };
+    setPersonalisationDirty('terminalLayoutForm', false);
     localStorage.setItem('zephyr-terminal-max-windows', String(maxWindows));
     localStorage.setItem('zephyr-terminal-minimized-keepalive', String(minimizedKeepAlive));
     localStorage.setItem('zephyr-terminal-smartbar-order', smartbarOrder);
     localStorage.setItem('zephyr-shortcut-platform', shortcutPlatform);
-    const allowLigatures = !!$('#terminalAllowLigatures')?.checked;
     localStorage.setItem('zephyr-terminal-allow-ligatures', allowLigatures ? '1' : '0');
-    settings = await savePersonalSettings({ terminal: { maxWindows, minimizedKeepAlive, smartbarOrder, shortcutPlatform, allowLigatures } });
     enforceTerminalWorkspaceLimit(activeTerminalTab);
     renderTerminalTabs();
     const keepAliveText = minimizedKeepAlive === -1 ? '最小化无限保活' : `最小化保活 ${minimizedKeepAlive} 个`;
@@ -17744,6 +18060,8 @@ function bindEvents() {
     }, true);
     bindTerminalShelfCollapse();
     bindConnectionPressFeedback();
+    trackPersonalisationEdits();
+    bindDisplayPreferences();
     $$('.nav-tab').forEach((btn) => btn.addEventListener('click', () => switchView(btn.dataset.view, { cardFlipSource: btn })));
     $$('.settings-tab').forEach((btn) => btn.addEventListener('click', () => {
         const allTabs = $$('.settings-tab');
@@ -17760,6 +18078,10 @@ function bindEvents() {
             if (nextTabRect.height > 0) void window.Motion.settingsTabSlide(menuEl, prevTabRect, nextTabRect);
         }
         const nextPanel = $(`#settings-${btn.dataset.settings}`);
+        const leavingPanel = prevPanel && prevPanel !== nextPanel
+            ? window.Motion?.captureView?.(prevPanel, document.querySelector('.app-main')) || null
+            : null;
+        $$('.settings-panel').forEach((p) => p.classList.remove('active'));
         nextPanel?.classList.add('active');
         if (btn.dataset.settings === 'appearance') requestAnimationFrame(() => window.ZephyrLiquidGlassSliders?.refreshAll(true));
         if (prevPanel && nextPanel && prevPanel !== nextPanel && window.Motion?.viewSwitch) {
@@ -18075,10 +18397,6 @@ function bindEvents() {
         }
         const action = e.target.closest?.('[data-window-action]');
         if (action) {
-        const leavingPanel = prevPanel && prevPanel !== nextPanel
-            ? window.Motion?.captureView?.(prevPanel, document.querySelector('.app-main')) || null
-            : null;
-        $$('.settings-panel').forEach((p) => p.classList.remove('active'));
             e.preventDefault();
             e.stopPropagation();
             if (!action.dataset.windowActionHandled) runTerminalWindowActionButton(action);
@@ -18524,14 +18842,16 @@ async function saveWorkspaceNow({ keepalive = false, reason = '' } = {}) {
     }
 }
 
+function availableView(view) { return view === 'notes' && !isNotesEnabled() ? 'dashboard' : view; }
 async function restoreLastWorkspace() {
     if (!workspaceClientId || !isSessionPersistenceEnabled()) {
         workspaceRevision = null;
         workspaceRestoring = false;
         workspaceReady = true;
         /* A leftover lastView / early-view paint must not survive a closed
-         * persistence toggle. Land on the dashboard homepage. */
-        if (currentAppView !== 'dashboard') switchView('dashboard');
+         * persistence toggle. Land on the chosen startup view, or the dashboard. */
+        const home = availableView(window.ZephyrDisplayPrefs.homeView());
+        if (currentAppView !== home) switchView(home);
         document.documentElement.removeAttribute('data-early-view');
         return;
     }
@@ -18553,7 +18873,9 @@ async function restoreLastWorkspace() {
             : [];
         const view = String(state.ui?.activeView || 'dashboard');
         const allowedView = ['dashboard', 'activity', 'terminal', 'remote', 'notes', 'settings'].includes(view) ? view : 'dashboard';
-        const preferTerminal = savedTabs.length > 0
+        // A chosen startup view wins on launch. Sessions still reattach behind it.
+        const launchView = availableView(window.ZephyrDisplayPrefs.launchView());
+        const preferTerminal = !launchView && savedTabs.length > 0
             && (allowedView === 'terminal' || savedTabs.some((t) => t.active));
         // Switch view first so the user lands on the terminal shell immediately,
         // then re-attach sessions underneath (with history replay).
@@ -18609,11 +18931,11 @@ async function restoreLastWorkspace() {
         if (savedTerminal.splitX) terminalWorkspace?.style.setProperty('--workspace-split-x', savedTerminal.splitX);
         if (savedTerminal.splitY) terminalWorkspace?.style.setProperty('--workspace-split-y', savedTerminal.splitY);
         terminalSmartbarSide = savedTerminal.smartbarSide || terminalSmartbarSide;
-        const restoredView = preferTerminal && terminalTabs.length ? 'terminal' : allowedView;
+        const restoredView = launchView || (preferTerminal && terminalTabs.length ? 'terminal' : allowedView);
         switchView(restoredView);
         if (restoredView === 'terminal') setTerminalSmartbarOpen(!!savedTerminal.smartbarOpen);
 
-        if (allowedView === 'settings') {
+        if (restoredView === 'settings') {
             const settingsKey = String(state.ui?.settingsSubTab || 'security');
             const settingsTab = document.querySelector(`.settings-tab[data-settings="${CSS.escape(settingsKey)}"]:not(.force-hidden)`)
                 || document.querySelector('.settings-tab[data-settings="security"]');
@@ -18654,6 +18976,12 @@ async function restoreLastWorkspace() {
 
 function ensureWorkspaceClientId() {
     const key = 'zephyr.workspace.clientId';
+    // Zephyr One supplies its own id: its localStorage does not survive a relaunch.
+    const provided = window.__zephyrUiBoot?.workspace?.clientId;
+    if (provided) {
+        workspaceClientId = provided;
+        return provided;
+    }
     try {
         let id = localStorage.getItem(key);
         if (!id) {
@@ -19284,7 +19612,10 @@ async function init() {
         // so isSessionPersistenceEnabled() would otherwise default to on and
         // replay zephyr.lastView even after the user turned persistence off.
         try {
-            const lastView = isSessionPersistenceEnabled() ? (localStorage.getItem('zephyr.lastView') || '') : '';
+            const lastView = window.ZephyrDisplayPrefs.initialView(
+                isSessionPersistenceEnabled() ? (localStorage.getItem('zephyr.lastView') || '') : '',
+                isSessionPersistenceEnabled() && window.__zephyrUiBoot?.workspace?.sessionPersistence !== false,
+            );
             if (['activity', 'terminal', 'remote', 'notes', 'settings', 'dashboard'].includes(lastView) && lastView !== 'dashboard') {
                 currentAppView = lastView;
                 $$('.nav-tab').forEach((b) => b.classList.toggle('active', b.dataset.view === lastView));
@@ -19949,7 +20280,12 @@ function bindIpProtectionToggle() {
             refreshAllViewsForIpProtection();
             try {
                 await savePersonalSettings({ appearance: { ipProtection: nextFlag } });
-            } catch (_) {}
+            } catch (err) {
+                applyIpProtectionState(!nextFlag, settings);
+                refreshAllViewsForIpProtection();
+                toast(t('未能保存，已恢复原设置：{message}', { message: err.message }));
+                return;
+            }
             if (myIdentity?.role === 'admin' || myIdentity?.isSuperAdmin) {
                 api('/api/settings', {
                     method: 'PUT',

@@ -4994,14 +4994,38 @@ app.get('/api/me/settings', requireUser, (req, res) => {
  * position, startup view, font scale). Loaded as a blocking script, so the
  * shell never renders defaults first and then jumps. It also covers Zephyr One,
  * whose loopback port changes on every launch and takes localStorage with it. */
+const ONE_WORKSPACE_CLIENT_FILE = path.join(DATA_DIR, 'one-workspace-client');
+let oneWorkspaceClient = '';
+/** Stable per-install client id for One, which cannot keep one in localStorage. */
+function oneWorkspaceClientId() {
+    if (oneWorkspaceClient) return oneWorkspaceClient;
+    try {
+        const stored = fs.readFileSync(ONE_WORKSPACE_CLIENT_FILE, 'utf8').trim();
+        if (/^one-[0-9a-f-]{36}$/.test(stored)) oneWorkspaceClient = stored;
+    } catch (error) {
+        if (error.code !== 'ENOENT') console.warn('[workspace] cannot read the One client id:', error.message);
+    }
+    if (!oneWorkspaceClient) {
+        oneWorkspaceClient = `one-${crypto.randomUUID()}`;
+        try { fs.writeFileSync(ONE_WORKSPACE_CLIENT_FILE, oneWorkspaceClient, { mode: 0o600 }); }
+        catch (error) { console.warn('[workspace] cannot store the One client id:', error.message); }
+    }
+    return oneWorkspaceClient;
+}
+function lastWorkspaceView(userId, clientId) {
+    try { return String(workspaceService.get(userId, `auto-${clientId}`)?.state?.ui?.activeView || ''); }
+    catch { return ''; }
+}
 app.get('/api/me/ui-boot.js', requireUser, (req, res) => {
     const effective = userSettingsService.effective(req.user);
+    const clientId = ZEPHYR_ONE_EMBEDDED ? oneWorkspaceClientId() : null;
     const boot = {
         workspace: {
             navOrder: effective.workspace?.navOrder ?? null,
             navPosition: effective.workspace?.navPosition ?? null,
             startupView: effective.workspace?.startupView ?? null,
             sessionPersistence: effective.workspace?.sessionPersistence !== false,
+            ...(clientId ? { clientId, lastView: lastWorkspaceView(req.user.userId, clientId) } : {}),
         },
         appearance: { uiScale: effective.appearance?.uiScale ?? null },
         terminal: { fontSize: effective.terminal?.fontSize ?? null },

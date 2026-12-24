@@ -2180,6 +2180,11 @@ window.addEventListener('message', (e) => {
         terminalShortcutsRevision += 1;
         applyTerminalShortcuts(e.data.terminal.shortcuts);
     }
+    if (e.data.type === 'terminal-settings' && Object.prototype.hasOwnProperty.call(e.data.terminal || {}, 'fontSize')) {
+        window.ZephyrDisplayPrefs?.setTerminalFontSize(e.data.terminal.fontSize);
+        const nextFontSize = getStoredTerminalFontSize();
+        if (nextFontSize !== terminalFontSize) applyTerminalFontSize(nextFontSize, { persist: false });
+    }
     if ((e.data.type === 'terminal-settings' || e.data.terminal) && e.data.terminal && Object.prototype.hasOwnProperty.call(e.data.terminal, 'allowLigatures')) {
         applyTerminalLigatures(!!e.data.terminal.allowLigatures);
     }
@@ -2488,10 +2493,39 @@ function clampTerminalFontSize(size) {
 }
 
 function getStoredTerminalFontSize() {
-    const saved = Number(localStorage.getItem(TERMINAL_FONT_STORAGE_KEY));
-    if (Number.isFinite(saved)) return clampTerminalFontSize(saved);
-    // Mobile defaults to larger font
-    return isTouchKeyboardDevice() ? TERMINAL_FONT_MOBILE_DEFAULT : terminalFontSize;
+    const prefs = window.ZephyrDisplayPrefs;
+    if (prefs && typeof prefs.state.terminalFontSize === 'number') return clampTerminalFontSize(prefs.state.terminalFontSize);
+    if (isTouchKeyboardDevice()) {
+        // Number(null) is 0, which used to clamp to the 10px minimum and hide every default.
+        const stored = localStorage.getItem(TERMINAL_FONT_STORAGE_KEY);
+        const saved = stored === null ? NaN : Number(stored);
+        return saved >= TERMINAL_FONT_MIN ? clampTerminalFontSize(saved) : TERMINAL_FONT_MOBILE_DEFAULT;
+    }
+    return clampTerminalFontSize(prefs ? prefs.terminalFontSize() : terminalFontSize);
+}
+
+/* The size belongs to the account: localStorage alone is lost in Zephyr One,
+ * whose origin changes on every launch. */
+let terminalFontSaveTimer = 0;
+function saveTerminalFontSize() {
+    localStorage.setItem(TERMINAL_FONT_STORAGE_KEY, String(terminalFontSize));
+    window.ZephyrDisplayPrefs?.setTerminalFontSize(terminalFontSize);
+    window.clearTimeout(terminalFontSaveTimer);
+    terminalFontSaveTimer = window.setTimeout(async () => {
+        const fontSize = terminalFontSize;
+        try {
+            const res = await fetch('/api/me/settings', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ terminal: { fontSize } }),
+            });
+            if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `HTTP ${res.status}`);
+            window.parent?.postMessage({ source: 'zephyr-terminal', type: 'terminal-font-size-saved', fontSize }, location.origin);
+        } catch (error) {
+            console.warn('[terminal-font]', 'size was not saved', error);
+            toast?.(t('终端字号未能保存：{message}', { message: error.message }));
+        }
+    }, 500);
 }
 
 function updateFontSizeButtons() {
@@ -3162,7 +3196,8 @@ function applyFloatingPanelWorkspaceState(panel, state = {}) {
 function applyTerminalWorkspaceState(state = pendingWorkspaceRestoreState) {
     if (!state || typeof state !== 'object') return false;
     pendingWorkspaceRestoreState = state;
-    if (Number.isFinite(Number(state.fontSize))) applyTerminalFontSize(Number(state.fontSize), { persist: false });
+    // The size is an account preference now. A workspace saved while the default
+    // was clamped to 10px must not bring that size back.
     if (!term || !isConnected) return false;
 
     const panels = state.panels || {};
@@ -3555,7 +3590,7 @@ function applyTerminalFontSize(size, { persist = true } = {}) {
         if (typeof term?.refreshCellMetrics === 'function') term.refreshCellMetrics();
         else term?._setRowHeight?.();
     } catch (_) {}
-    if (persist) localStorage.setItem(TERMINAL_FONT_STORAGE_KEY, String(terminalFontSize));
+    if (persist) saveTerminalFontSize();
     updateFontSizeButtons();
     if (!isTouchKeyboardDevice()) scheduleTerminalResize('font-size-change', 80);
     if (wasAtBottom) requestAnimationFrame(() => requestTerminalAutoFollow('font-size-change'));
@@ -3595,6 +3630,10 @@ function setupTerminalPinchZoom() {
 }
 
 applyTerminalFontSize(getStoredTerminalFontSize(), { persist: false });
+window.addEventListener('zephyr:display-scale', () => {
+    const next = getStoredTerminalFontSize();
+    if (next !== terminalFontSize) applyTerminalFontSize(next, { persist: false });
+});
 fontDecreaseBtn?.addEventListener('click', () => applyTerminalFontSize(terminalFontSize - TERMINAL_FONT_STEP));
 fontIncreaseBtn?.addEventListener('click', () => applyTerminalFontSize(terminalFontSize + TERMINAL_FONT_STEP));
 setupTerminalPinchZoom();

@@ -5,6 +5,7 @@ import { assertAssetVersion, cacheNameVersion, singleAssetVersion } from './help
 
 const appJs = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 const appHtml = fs.readFileSync(new URL('../public/app.html', import.meta.url), 'utf8');
+const prefsJs = fs.readFileSync(new URL('../public/display-preferences.js', import.meta.url), 'utf8');
 const userSettings = fs.readFileSync(new URL('../user-settings-service.js', import.meta.url), 'utf8');
 const terminalJs = fs.readFileSync(new URL('../public/terminal.js', import.meta.url), 'utf8');
 const telnetJs = fs.readFileSync(new URL('../public/telnet-terminal.js', import.meta.url), 'utf8');
@@ -36,7 +37,9 @@ test('a closed persistence toggle cannot restore lastView before settings load',
     // live even after the user turned the toggle off.
     assert.match(appJs, /if \(isSessionPersistenceLocallyDisabled\(\)\) return false;/);
     assert.match(appJs, /Must honor the local disable flag here/);
-    assert.match(appJs, /if \(currentAppView !== 'dashboard'\) switchView\('dashboard'\)/);
+    // Lands on the chosen startup page, which is the dashboard unless changed.
+    assert.match(appJs, /const home = availableView\(window\.ZephyrDisplayPrefs\.homeView\(\)\);\s*if \(currentAppView !== home\) switchView\(home\);/);
+    assert.match(prefsJs, /function homeView\(\) \{ return state\.startupView === 'last' \? 'dashboard' : state\.startupView; \}/);
     assert.match(appHtml, /sessionPersistenceDisabled \? '' : \(localStorage\.getItem\('zephyr\.lastView'\) \|\| ''\)/);
 });
 
@@ -46,7 +49,7 @@ test('disabled persistence skips restore, autosave, snapshots, and last-view rep
     assert.match(appJs, /async function saveWorkspaceNow[\s\S]*?!isSessionPersistenceEnabled\(\)/);
     assert.match(appJs, /async function restoreLastWorkspace[\s\S]*?!isSessionPersistenceEnabled\(\)/);
     assert.match(appJs, /function rememberLastAppView[\s\S]*?if \(!isSessionPersistenceEnabled\(\)\)/);
-    assert.match(appJs, /const lastView = isSessionPersistenceEnabled\(\)[\s\S]*?localStorage\.getItem\('zephyr\.lastView'\)/);
+    assert.match(appJs, /const lastView = window\.ZephyrDisplayPrefs\.initialView\(\s*isSessionPersistenceEnabled\(\) \? \(localStorage\.getItem\('zephyr\.lastView'\)/);
     assert.match(appJs, /const flushWorkspace = \(\) => \{[\s\S]*?if \(isSessionPersistenceEnabled\(\)\)/);
     assert.match(appJs, /type:\s*'terminal-settings'[\s\S]*?workspace:\s*settings\.workspace/);
 });

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { TestServer } from './test-server.mjs';
 
 /* Personalisation used to report "saved" and then come back as defaults:
@@ -77,5 +78,52 @@ test('personal display preferences survive a restart and report what was refused
         assert.equal(overrides.workspace.navOrder, undefined);
         assert.equal(overrides.appearance.terminalSolidBgColors, undefined);
         assert.equal(overrides.appearance.uiScale, 1.25);
+    });
+});
+
+test('display preferences: order, scale, font size and startup page resolution', async (t) => {
+    const load = async (window) => {
+        const source = await readFile(new URL('../public/display-preferences.js', import.meta.url), 'utf8');
+        const module = { exports: {} };
+        window.document = { querySelector: () => null, querySelectorAll: () => [], documentElement: { dataset: {}, toggleAttribute() {}, style: { setProperty() {}, removeProperty() {} } } };
+        window.CustomEvent = CustomEvent;
+        window.dispatchEvent = () => true;
+        new Function('window', 'module', 'CustomEvent', source)(window, module, CustomEvent);
+        return module.exports;
+    };
+    const prefs = await load({ innerWidth: 1920, innerHeight: 1000, devicePixelRatio: 1, screen: { width: 1920, height: 1080 }, addEventListener() {} });
+    const screen = (width, height, dpr = 1, innerWidth = width) => prefs.autoScale({ ...prefs.environment(), screenWidth: width, screenHeight: height, dpr, innerWidth, outerWidth: innerWidth });
+
+    await t.test('default order puts the terminal second; unknown, duplicate and missing entries are repaired', () => {
+        assert.deepEqual(prefs.NAV_VIEWS.slice(0, 3), ['dashboard', 'terminal', 'activity']);
+        assert.deepEqual(prefs.normalizeNavOrder(null), prefs.NAV_VIEWS);
+        const order = prefs.normalizeNavOrder(['settings', 'bogus', 'settings', 'notes']);
+        assert.deepEqual([...order].sort(), [...prefs.NAV_VIEWS].sort());
+        assert.ok(order.indexOf('settings') < order.indexOf('notes'));
+    });
+    await t.test('automatic scale grows with the logical screen, never shrinks, and respects system scaling', () => {
+        assert.equal(screen(1920, 1080), 1);
+        assert.equal(screen(1366, 768), 1);
+        assert.equal(screen(2560, 1440), 1.2);
+        assert.equal(screen(3840, 2160), 1.5);
+        assert.equal(screen(1707, 960, 1.5), 1, '2K at 150% system scaling is already enlarged');
+        assert.equal(screen(2560, 1440, 1, 1000), 1, 'a narrow window must not lose its layout');
+        assert.equal(screen(3440, 1440), 1.2, 'an ultrawide counts as its 16:9 height');
+    });
+    await t.test('a manual value wins over the automatic one, for the interface and the terminal separately', () => {
+        prefs.update({ appearance: { uiScale: 1.3 }, terminal: { fontSize: 20 } });
+        assert.equal(prefs.uiScale(), 1.3);
+        assert.equal(prefs.terminalFontSize(), 20);
+        prefs.update({ appearance: { uiScale: 'auto' }, terminal: { fontSize: 'auto' } });
+        assert.equal(prefs.uiScale(), 1);
+        assert.equal(prefs.terminalFontSize(), 14, 'the default used to be clamped to 10');
+    });
+    await t.test('startup page applies to a launch, not to a reload', async () => {
+        const at = async (type) => {
+            const p = await load({ innerWidth: 1920, innerHeight: 1000, devicePixelRatio: 1, screen: { width: 1920, height: 1080 }, addEventListener() {}, performance: { getEntriesByType: () => [{ type }] }, __zephyrUiBoot: { workspace: { startupView: 'activity' } } });
+            return p.initialView('settings', true);
+        };
+        assert.equal(await at('navigate'), 'activity');
+        assert.equal(await at('reload'), 'settings');
     });
 });

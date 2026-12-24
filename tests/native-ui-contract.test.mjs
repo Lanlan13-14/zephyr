@@ -46,7 +46,7 @@ test('One startup and appearance save paths synchronize the native theme', () =>
   const app = read('public/app.js');
   assert.match(app, /function syncOneLaunchAppearance\(appearance = getAppearance\(\)\)/);
   assert.ok((app.match(/syncOneLaunchAppearance\(appearance\);/g) || []).length >= 1);
-  assert.match(app, /syncOneLaunchAppearance\(updatedAppearance\);/);
+  assert.match(app, /await savePersonalSettings\(\{ appearance: patch \}\);[\s\S]{0,120}?syncOneLaunchAppearance\(\);/);
   assert.match(read('zephyr-one-embed-surface.js'), /get_launch_appearance/);
 });
 

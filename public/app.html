@@ -29,8 +29,8 @@
             <a class="brand" href="#dashboard"><span id="brandIcon"></span><strong id="brandName">Zephyr</strong></a>
             <nav class="nav-tabs" aria-label="主导航" data-i18n-aria-label="主导航">
                 <button class="nav-tab active" data-view="dashboard" data-i18n="仪表盘">仪表盘</button>
-                <button class="nav-tab" data-view="activity" data-i18n="活动">活动</button>
                 <button class="nav-tab" data-view="terminal" data-i18n="终端">终端</button>
+                <button class="nav-tab" data-view="activity" data-i18n="活动">活动</button>
                 <button class="nav-tab" data-view="remote" data-i18n="批量执行">批量执行</button>
                 <button class="nav-tab force-hidden" id="notesNavTab" data-view="notes" data-i18n="笔记">笔记</button>
                 <button class="nav-tab nav-tab-ai force-hidden" id="aiNavTab" data-view="ai">AI</button>
@@ -57,6 +57,9 @@
                 </button>
             </div>
         </header>
+        <!-- Blocking on purpose: saved menu order, position and scale are in place before the first paint. -->
+        <script src="/api/me/ui-boot.js"></script>
+        <script src="display-preferences.js?v=20261224-prefs1"></script>
 
         <main class="app-main">
             <section class="view active" id="view-dashboard">
@@ -501,6 +504,25 @@
                                     <span class="settings-switch-copy"><strong data-i18n="会话持久化">会话持久化</strong><small data-i18n="关闭页面后再次打开时，恢复之前的页面和会话。">关闭页面后再次打开时，恢复之前的页面和会话。</small></span>
                                     <span class="connection-share-switch"><input type="checkbox" id="sessionPersistenceEnabled" checked><span aria-hidden="true"></span></span>
                                 </label>
+                                <section class="display-prefs" id="displayPrefs" aria-labelledby="displayPrefsTitle">
+                                    <div class="display-prefs-head">
+                                        <h3 id="displayPrefsTitle" data-i18n="界面布局">界面布局</h3>
+                                        <span class="display-prefs-status" id="displayPrefsStatus" role="status" aria-live="polite"></span>
+                                    </div>
+                                    <p class="field-hint" data-i18n="本区选项更改后立即保存到账号，重新打开或重启后继续生效。">本区选项更改后立即保存到账号，重新打开或重启后继续生效。</p>
+                                    <div class="form-row">
+                                        <div class="form-group"><label for="navPositionSelect" data-i18n="菜单栏位置">菜单栏位置</label><select id="navPositionSelect"><option value="top-center" data-i18n="顶部居中（默认）">顶部居中（默认）</option><option value="top-left" data-i18n="顶部靠左">顶部靠左</option><option value="top-right" data-i18n="顶部靠右">顶部靠右</option><option value="bottom" data-i18n="底部居中">底部居中</option></select></div>
+                                        <div class="form-group"><label for="startupViewSelect" data-i18n="启动后默认显示">启动后默认显示</label><select id="startupViewSelect"><option value="last" data-i18n="上次使用的页面（默认）">上次使用的页面（默认）</option><option value="dashboard" data-i18n="仪表盘">仪表盘</option><option value="terminal" data-i18n="终端">终端</option><option value="activity" data-i18n="活动">活动</option><option value="remote" data-i18n="批量执行">批量执行</option><option value="notes" data-i18n="笔记">笔记</option><option value="settings" data-i18n="设置">设置</option></select></div>
+                                    </div>
+                                    <div class="form-row">
+                                        <div class="form-group"><label for="uiScaleSelect" data-i18n="界面字体缩放">界面字体缩放</label><select id="uiScaleSelect"></select></div>
+                                        <div class="form-group"><label for="terminalFontSizeSelect" data-i18n="终端字号">终端字号</label><select id="terminalFontSizeSelect"></select></div>
+                                    </div>
+                                    <div class="nav-order-head"><span id="navOrderLabel" data-i18n="顶栏菜单顺序">顶栏菜单顺序</span><button type="button" class="btn btn-sm" id="resetNavOrderBtn" data-i18n="恢复默认顺序">恢复默认顺序</button></div>
+                                    <ol class="nav-order-list" id="navOrderList" aria-labelledby="navOrderLabel"></ol>
+                                    <p class="field-hint" data-i18n="拖动手柄或使用上下按钮调整顺序。">拖动手柄或使用上下按钮调整顺序。</p>
+                                </section>
+                                <p class="field-hint force-hidden" id="platformAppearanceHint" data-i18n="左上角标题、图标和自定义 JS 由管理员统一设置。">左上角标题、图标和自定义 JS 由管理员统一设置。</p>
                                 <label data-i18n="左上角标题">左上角标题</label>
                                 <input id="brandNameInput" maxlength="40" placeholder="Zephyr">
                                 <label data-i18n="左上角图标">左上角图标</label>
@@ -620,6 +642,7 @@
                                 </div>
                                 <div class="form-actions">
                                     <button class="btn btn-primary" type="submit" data-i18n="保存外观">保存外观</button>
+                                    <span class="unsaved-hint force-hidden" id="appearanceUnsavedHint" role="status" data-i18n="有未保存的修改">有未保存的修改</span>
                                     <button class="btn" type="button" id="settingsThemeToggle" data-i18n="切换深色/浅色模式">切换深色/浅色模式</button>
                                     <button class="btn danger" type="button" id="resetAppearanceBtn" data-i18n="重置名称和图标">重置名称和图标</button>
                                 </div>
@@ -1793,6 +1816,8 @@
         try {
             var sessionPersistenceDisabled = localStorage.getItem('zephyr.sessionPersistence.disabled') === '1';
             var lastView = sessionPersistenceDisabled ? '' : (localStorage.getItem('zephyr.lastView') || '');
+            var bootWorkspace = (window.__zephyrUiBoot || {}).workspace || {};
+            if (window.ZephyrDisplayPrefs) lastView = window.ZephyrDisplayPrefs.initialView(lastView, !sessionPersistenceDisabled && bootWorkspace.sessionPersistence !== false);
             if (['activity','terminal','remote','notes','settings'].indexOf(lastView) >= 0) {
                 document.documentElement.dataset.earlyView = lastView;
                 document.addEventListener('DOMContentLoaded', function () {

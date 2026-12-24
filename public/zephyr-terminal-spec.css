@@ -7053,7 +7053,7 @@ html.theme-circle-transition *::after {
   position: absolute !important;
   left: var(--lg-canvas-x, 0) !important;
   top: 0 !important;
-  right: 0 !important;
+  right: auto !important;
   bottom: auto !important;
   pointer-events: none !important;
   z-index: 0 !important;
@@ -8719,3 +8719,80 @@ html[data-theme="dark"] .remote-stage-tab.active::before {
     transition:none!important;
   }
 }
+
+/* ── 界面布局：菜单栏位置 / 字体缩放 / 顺序编辑（display-preferences.js 驱动） ─────────── */
+
+/* 菜单栏位置。底部方案只移动标签胶囊：品牌、操作按钮、One 的窗口拖动区与窗口按钮都依赖顶栏。 */
+html[data-nav-position="top-left"] body.app-body .main-nav .nav-tabs { margin: 0 auto 0 0 !important; }
+html[data-nav-position="top-right"] body.app-body .main-nav .nav-tabs { margin: 0 0 0 auto !important; }
+@media (min-width: 761px) {
+  html[data-nav-position="bottom"] { --z-nav-dock-h: 64px; }
+  html[data-nav-position="bottom"] body.app-body > .app-shell { padding-bottom: var(--z-nav-dock-h) !important; }
+  html[data-nav-position="bottom"] body.app-body.terminal-topbar-collapsed > .app-shell,
+  html[data-nav-position="bottom"] body.app-body.terminal-custom-fullscreen-open > .app-shell { padding-bottom: 0 !important; }
+  html[data-nav-position="bottom"] body.app-body .main-nav > .nav-tabs {
+    position: fixed !important;
+    left: 50% !important;
+    bottom: 12px !important;
+    margin: 0 !important;
+    transform: translateX(-50%) !important;
+    z-index: 2 !important;
+  }
+  html[data-nav-position="bottom"] body.app-body .main-nav.liquid-glass-on > #liquidGlassCanvas {
+    position: fixed !important;
+    top: auto !important;
+    bottom: 0 !important;
+  }
+}
+
+/* 字体缩放。zoom 只加在按正常文档流排版的内容上；终端、浮窗、磁贴由脚本按视口像素定位，不参与缩放，
+ * 终端内容用自己的字号。WebGL 画布反向缩放回 1，始终按屏幕像素绘制。 */
+html[data-ui-scaled] body.app-body :is(#view-dashboard, #view-activity, #view-notes, #view-settings),
+html[data-ui-scaled] body.app-body #view-remote :is(.remote-servers-panel, .remote-command),
+html[data-ui-scaled] body.app-body .main-nav :is(.brand, .nav-actions),
+html[data-ui-scaled] body.app-body .modal-backdrop :is(#connectionModalInner, #proxyModalInner, #sshKeyModalInner, #snippetModalInner, #shortcutEditorInner, #aiProviderModalInner, #adminUserModalInner),
+html[data-ui-scaled] body.app-body #passwordChangedModal > .connection-modal > * {
+  zoom: var(--z-ui-scale);
+}
+html[data-ui-scaled] body.app-body :is(.settings-lg-canvas, .zephyr-lg-slider-canvas) { zoom: calc(1 / var(--z-ui-scale)); }
+html[data-ui-scaled] body.app-body .modal-backdrop > :is(.connection-modal, form) { width: min(calc(620px * var(--z-ui-scale)), 100%); }
+html[data-ui-scaled] body.app-body .modal-backdrop > :is(.proxy-modal, .ssh-key-modal, .admin-user-modal, .snippet-modal) { width: min(calc(560px * var(--z-ui-scale)), 100%); }
+html[data-ui-scaled] body.app-body .main-nav .nav-tab:not(.force-hidden):not([hidden]) {
+  font-size: calc(13px * var(--z-ui-scale)) !important;
+  padding: 0 calc(14px * var(--z-ui-scale)) !important;
+}
+html[data-ui-scaled] body.app-body .main-nav .nav-tab .nav-tab-ico { width: calc(15px * var(--z-ui-scale)); height: calc(15px * var(--z-ui-scale)); }
+html[data-ui-scaled] body.app-body .ui-toggle-select-option { font-size: calc(13px * var(--z-ui-scale)); }
+html[data-ui-scaled][data-zephyr-window-controls="native"] .nav-actions { padding-left: calc(78px / var(--z-ui-scale)); }
+@media (min-width: 761px) {
+  html:is([data-ui-scaled], [data-nav-position="bottom"]) body.app-body:not(.terminal-mode) #view-notes.notes-view.active {
+    height: calc((100vh - var(--z-ai-dock-top, 56px) - var(--z-nav-dock-h, 0px) - 30px) / var(--z-ui-scale, 1)) !important;
+    max-height: calc((100vh - var(--z-ai-dock-top, 56px) - var(--z-nav-dock-h, 0px) - 30px) / var(--z-ui-scale, 1)) !important;
+  }
+}
+
+/* 个性化设置 → 界面布局 */
+.display-prefs { margin: 6px 0 18px; padding: 16px; border: 1px solid var(--z-glass-outer-border); border-radius: 14px; background: var(--z-glass-subcard-bg); }
+.display-prefs-head, .nav-order-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.display-prefs-head h3 { margin: 0; }
+.display-prefs-status { font-size: 12px; color: var(--text-secondary); }
+.display-prefs-status[data-state="saved"] { color: var(--success); }
+.display-prefs-status[data-state="error"] { color: var(--danger); }
+.display-prefs .form-group { flex: 1 1 0; min-width: 0; }
+.nav-order-head { margin: 4px 0 8px; font-size: 13px; color: var(--text-secondary); }
+.nav-order-head > .btn { flex: none; width: auto !important; }
+.display-prefs > .field-hint { margin: 4px 0 14px; }
+.nav-order-list { position: relative; margin: 0 0 8px; padding: 0; list-style: none; }
+.nav-order-item { position: relative; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 4px; border-radius: 10px; }
+.nav-order-item + .nav-order-item { box-shadow: 0 -1px 0 var(--z-glass-outer-border); }
+.nav-order-item.dragging { z-index: 2; background: var(--surface); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
+.nav-order-item.dragging + .nav-order-item { box-shadow: none; }
+.nav-order-grip { display: grid; place-items: center; width: 32px; height: 32px; color: var(--text-secondary); cursor: grab; touch-action: none; }
+.nav-order-item.dragging .nav-order-grip { cursor: grabbing; }
+.nav-order-name { flex: 1 1 auto; min-width: 0; font-size: 14px; }
+.nav-order-name small { margin-left: 8px; font-size: 12px; color: var(--text-secondary); }
+.nav-order-move { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.nav-order-move:hover:not(:disabled) { background: var(--z-glass-ctl-bg); color: var(--text); }
+.nav-order-move:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.nav-order-move:disabled { opacity: .3; cursor: default; }
+.unsaved-hint { align-self: center; font-size: 12px; color: var(--warning, #b26a00); }
