@@ -465,6 +465,14 @@ test('routes require a user, find only that user\'s session, and report errors b
     assert.equal(manager.buckets.size, 1);
 });
 
+test('the embedded app page loads the panel script once, after the app itself', () => {
+    const { applyEmbeddedSurface, EMBED_PORT_FORWARD_SCRIPT, countOccurrences } = require(path.join(root, 'zephyr-one-embed-surface.js'));
+    const { html } = applyEmbeddedSurface(fs.readFileSync(path.join(root, 'public/app.html'), 'utf8'));
+    assert.equal(countOccurrences(html, `<script src="${EMBED_PORT_FORWARD_SCRIPT}"></script>`), 1);
+    assert.ok(html.indexOf(EMBED_PORT_FORWARD_SCRIPT) > html.indexOf('app.js'));
+    assert.equal(countOccurrences(applyEmbeddedSurface(html).html, EMBED_PORT_FORWARD_SCRIPT), 1);
+});
+
 test('the feature stays inside the One-only modules', () => {
     for (const file of ['server.js', 'public/terminal.html', 'public/terminal.js', 'public/app.html']) {
         assert.doesNotMatch(fs.readFileSync(path.join(root, file), 'utf8'), /one-port-forward|one\/port-forwards/, file);

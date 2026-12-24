@@ -54,6 +54,9 @@ const EMBED_RDP_SETTINGS_SCRIPT = '/zephyr-one-rdp-settings.js';
 const EMBED_SECURITY_SCRIPT = '/zephyr-one-security-ui.js';
 const EMBED_LINK_SCRIPT = '/zephyr-one-link-ui.js';
 const EMBED_WINDOW_SCRIPT = '/zephyr-one-window-chrome.js';
+/* Local port forwarding. app.html only hosts it: the script adds its panel to
+ * the SSH terminal frames, whose page is shared with the hosted product. */
+const EMBED_PORT_FORWARD_SCRIPT = '/zephyr-one-port-forward-ui.js';
 
 /** Exact markup fragments this transform depends on existing in app.html. */
 const SECURITY_TAB_BUTTON = '<button class="settings-tab active" data-settings="security" data-i18n="安全设置">安全设置</button>';
@@ -481,12 +484,15 @@ function applyEmbeddedSurface(source) {
         html: injectOverlayScript(
             injectOverlayScript(
                 injectOverlayScript(
-                    injectOverlayScript(injectStylesheet(html), EMBED_SECURITY_SCRIPT),
-                    EMBED_RDP_SETTINGS_SCRIPT,
+                    injectOverlayScript(
+                        injectOverlayScript(injectStylesheet(html), EMBED_SECURITY_SCRIPT),
+                        EMBED_RDP_SETTINGS_SCRIPT,
+                    ),
+                    EMBED_LINK_SCRIPT,
                 ),
-                EMBED_LINK_SCRIPT,
+                EMBED_WINDOW_SCRIPT,
             ),
-            EMBED_WINDOW_SCRIPT,
+            EMBED_PORT_FORWARD_SCRIPT,
         ),
         applied,
         skipped,
@@ -508,6 +514,7 @@ module.exports = {
     EMBED_SECURITY_SCRIPT,
     EMBED_LINK_SCRIPT,
     EMBED_WINDOW_SCRIPT,
+    EMBED_PORT_FORWARD_SCRIPT,
     ONE_SECURITY_PANEL_BODY,
     BROWSER_AGENT_STORAGE_ROW,
     ONE_FOLDER_STORAGE_CONTROLS,
