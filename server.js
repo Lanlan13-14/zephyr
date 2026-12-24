@@ -4990,12 +4990,34 @@ app.get('/api/me/settings', requireUser, (req, res) => {
     });
 });
 
+/* Layout preferences the page needs before its first paint (menu order and
+ * position, startup view, font scale). Loaded as a blocking script, so the
+ * shell never renders defaults first and then jumps. It also covers Zephyr One,
+ * whose loopback port changes on every launch and takes localStorage with it. */
+app.get('/api/me/ui-boot.js', requireUser, (req, res) => {
+    const effective = userSettingsService.effective(req.user);
+    const boot = {
+        workspace: {
+            navOrder: effective.workspace?.navOrder ?? null,
+            navPosition: effective.workspace?.navPosition ?? null,
+            startupView: effective.workspace?.startupView ?? null,
+            sessionPersistence: effective.workspace?.sessionPersistence !== false,
+        },
+        appearance: { uiScale: effective.appearance?.uiScale ?? null },
+        terminal: { fontSize: effective.terminal?.fontSize ?? null },
+    };
+    res.setHeader('Cache-Control', 'no-store');
+    res.type('application/javascript').send(`window.__zephyrUiBoot=${JSON.stringify(boot).replace(/</g, '\\u003c')};`);
+});
+
 app.put('/api/me/settings', requireUser, (req, res) => {
     try {
-        const overrides = userSettingsService.putUserOverrides(req.user.userId, req.body || {});
+        const report = {};
+        const overrides = userSettingsService.putUserOverrides(req.user.userId, req.body || {}, report);
         res.json({
             ok: true,
             overrides,
+            rejected: report.rejected || [],
             settings: withRuntimeMeta(userSettingsService.effective(req.user)),
         });
     } catch (err) {
