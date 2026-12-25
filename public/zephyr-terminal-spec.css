@@ -8711,6 +8711,12 @@ html[data-theme="dark"] .remote-stage-tab.active::before {
   background: color-mix(in srgb, currentColor 28%, transparent);
   border-radius: 8px;
 }
+/* Tab-initiated scrollIntoView/scroll-to-card respects card chrome and toolbar. */
+#remoteWorkspace > .terminal-window.remote-exec-window {
+  scroll-margin-top: 14px;
+  scroll-margin-bottom: 14px;
+}
+.remote-stage-tabs { scroll-padding-inline: 8px; }
 
 /* AI38: the shared spring owns opacity even over the legacy opaque AI canvas.
  * Only AI uses stable target layout + compositor scale during dock/close; all

@@ -120,7 +120,7 @@ function createMainWindow() {
 function createProductWindow() {
   // macOS keeps the native traffic lights, inset into the page header.
   // Windows and Linux drop the OS title bar: the page header is the window
-  // chrome. That removes the "browser wrapped around the app" double bar.
+  // chrome. It stays hidden until transferWindowStateAndPresent settles.
   const mac = process.platform === 'darwin';
   const window = new BrowserWindow({
     width: 1100,
@@ -251,8 +251,8 @@ async function openProductWindow() {
     ? mainWindow
     : productWindow;
   await productWindow.loadURL(target);
-  transferWindowStateAndPresent(stateSourceWindow, productWindow);
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+  await transferWindowStateAndPresent(stateSourceWindow, productWindow);
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow !== productWindow) mainWindow.hide();
   return info;
 }
 
@@ -278,7 +278,31 @@ function recordNormalBounds(window) {
   } catch { /* ignore */ }
 }
 
-function transferWindowStateAndPresent(sourceWindow, targetWindow) {
+function waitForWindowState(targetWindow, predicate, eventNames, timeoutMs = 2000) {
+  if (!targetWindow || targetWindow.isDestroyed() || predicate()) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    let poll = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (poll) clearInterval(poll);
+      for (const name of eventNames) targetWindow.removeListener(name, finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    for (const name of eventNames) targetWindow.once(name, finish);
+    // Polling covers platforms where maximize/fullscreen state settles without
+    // a discrete event on a still-hidden window.
+    poll = setInterval(() => {
+      if (!targetWindow || targetWindow.isDestroyed() || predicate()) finish();
+    }, 25);
+    if (typeof poll.unref === 'function') poll.unref();
+  });
+}
+
+async function transferWindowStateAndPresent(sourceWindow, targetWindow) {
   if (!targetWindow || targetWindow.isDestroyed()) return;
   const src = sourceWindow && !sourceWindow.isDestroyed() ? sourceWindow : targetWindow;
   const st = currentWindowState(src);
@@ -299,6 +323,22 @@ function transferWindowStateAndPresent(sourceWindow, targetWindow) {
   targetWindow._zephyrIsMinimized = st.minimized;
   targetWindow._zephyrPresentedOnce = true;
 
+  // Apply display state while targetWindow is still hidden. Showing first and
+  // calling setFullScreen()/maximize() afterwards paints a windowed frame and
+  // then visibly jumps to fullscreen as the OS finishes the transition.
+  if (st.fullScreen) {
+    if (!targetWindow.isFullScreen()) {
+      targetWindow.setFullScreen(true);
+      await waitForWindowState(targetWindow, () => targetWindow.isFullScreen(), ['enter-full-screen']);
+    }
+  } else if (st.maximized && !targetWindow.isMinimized()) {
+    if (!targetWindow.isMaximized()) {
+      targetWindow.maximize();
+      await waitForWindowState(targetWindow, () => targetWindow.isMaximized(), ['maximize']);
+    }
+  }
+
+  if (targetWindow.isDestroyed()) return;
   if (st.minimized) {
     if (st.fullScreen || st.maximized) {
       targetWindow.once('restore', () => {
@@ -315,19 +355,11 @@ function transferWindowStateAndPresent(sourceWindow, targetWindow) {
       targetWindow.minimize();
     }
   } else {
-    if (st.fullScreen) {
-      if (!targetWindow.isFullScreen()) targetWindow.setFullScreen(true);
-      targetWindow.show();
-      targetWindow.focus();
-    } else if (st.maximized) {
-      if (!targetWindow.isMaximized()) targetWindow.maximize();
-      targetWindow.show();
-      if (!targetWindow.isMaximized()) targetWindow.maximize();
-      targetWindow.focus();
-    } else {
-      targetWindow.show();
-      targetWindow.focus();
-    }
+    if (!targetWindow.isVisible()) targetWindow.show();
+    targetWindow.focus();
+    // Re-assert after show for platforms that drop state on first visibility.
+    if (st.fullScreen && !targetWindow.isFullScreen()) targetWindow.setFullScreen(true);
+    else if (st.maximized && !st.fullScreen && !targetWindow.isMaximized()) targetWindow.maximize();
   }
   try {
     targetWindow.webContents.send('zephyr-one:window-state', currentWindowState(targetWindow));
