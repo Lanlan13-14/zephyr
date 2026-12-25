@@ -46,7 +46,6 @@ let mainWindow = null;
 let watchersStarted = false;
 let enteringProduct = null;
 let productEntered = false;
-let migratingShellPrefs = false;
 
 function emitRuntimeProgress(pct, message) {
   const payload = { pct: Number(pct) || 0, message: String(message || '') };
@@ -83,55 +82,37 @@ function writeShellPreferences(userDataDir, prefs) {
 }
 
 /* One-time migration from the legacy launch window's default-session
- * localStorage (partition is fixed at BrowserWindow creation, so read it in a
- * tiny offscreen file:// page on defaultSession, never running shell boot). */
-function migrateLegacyShellPreferences(userDataDir) {
-  if (readShellPreferences(userDataDir)) return Promise.resolve();
-  if (shellPrefsMigrationPromise) return shellPrefsMigrationPromise;
-  shellPrefsMigrationPromise = doMigrateLegacyShellPreferences(userDataDir).finally(() => {
-    shellPrefsMigrationPromise = null;
-  });
-  return shellPrefsMigrationPromise;
-}
-
-async function doMigrateLegacyShellPreferences(userDataDir) {
+ * localStorage. Read the Chromium LevelDB files directly in the main process:
+ * values are stored as plain UTF-8 JSON strings (key zephyr_one.local.v2).
+ * NEVER spawn a temporary BrowserWindow for this: sharing a renderer with
+ * mainWindow and destroying it kills mainWindow's loadFile(). */
+function migrateLegacyShellPreferencesSync(userDataDir) {
   if (readShellPreferences(userDataDir)) return;
-  migratingShellPrefs = true;
-  let tmpWin = null;
-  let tmpHtml = '';
+  const levelDbDir = path.join(userDataDir, 'Local Storage', 'leveldb');
+  let candidates = [];
   try {
-    tmpHtml = path.join(app.getPath('temp'), `zephyr-one-prefs-migrate-${process.pid}.html`);
-    fs.writeFileSync(tmpHtml, '<!doctype html><meta charset="utf-8"><title>migrate</title>');
-    tmpWin = new BrowserWindow({
-      width: 64,
-      height: 64,
-      show: false,
-      skipTaskbar: true,
-      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
-    });
-    await tmpWin.loadFile(tmpHtml);
-    const raw = await tmpWin.webContents.executeJavaScript(
-      "localStorage.getItem('zephyr_one.local.v2')",
-      true,
-    );
-    if (!readShellPreferences(userDataDir)) {
-      let prefs = { requireUnlock: false, syncServerUrl: '' };
-      if (raw) {
-        try {
-          const parsed = JSON.parse(raw);
-          prefs = {
-            requireUnlock: parsed?.requireUnlock === true,
-            syncServerUrl: String(parsed?.syncServerUrl || ''),
-          };
-        } catch { /* keep defaults */ }
-      }
-      writeShellPreferences(userDataDir, prefs);
-    }
-  } catch { /* non-fatal */ } finally {
-    if (tmpWin && !tmpWin.isDestroyed()) tmpWin.destroy();
-    try { if (tmpHtml) fs.unlinkSync(tmpHtml); } catch { /* ignore */ }
-    migratingShellPrefs = false;
+    candidates = fs.readdirSync(levelDbDir)
+      .filter((name) => name.endsWith('.log') || name.endsWith('.ldb'))
+      .map((name) => path.join(levelDbDir, name));
+  } catch { candidates = []; }
+  for (const file of candidates) {
+    try {
+      const buf = fs.readFileSync(file);
+      const text = buf.toString('utf8');
+      const idx = text.lastIndexOf('"requireUnlock"');
+      if (idx < 0) continue;
+      const openBrace = text.lastIndexOf('{', idx);
+      const closeBrace = text.indexOf('}', idx);
+      if (openBrace < 0 || closeBrace < 0) continue;
+      const parsed = JSON.parse(text.slice(openBrace, closeBrace + 1));
+      writeShellPreferences(userDataDir, {
+        requireUnlock: parsed?.requireUnlock === true,
+        syncServerUrl: String(parsed?.syncServerUrl || ''),
+      });
+      return;
+    } catch { /* try next file */ }
   }
+  writeShellPreferences(userDataDir, { requireUnlock: false, syncServerUrl: '' });
 }
 
 function syncWindowBackground(window) {
@@ -165,7 +146,7 @@ function createMainWindow() {
       preload: preloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       partition: 'persist:zephyr-one',
     },
   });
@@ -437,17 +418,7 @@ function wireIpc() {
     }
     return unlock(unlockReason(payload));
   });
-  ipcMain.handle('get_shell_preferences', async () => {
-    const existing = readShellPreferences(app.getPath('userData'));
-    if (existing) return existing;
-    if (shellPrefsMigrationPromise) {
-      await Promise.race([
-        shellPrefsMigrationPromise,
-        new Promise((resolve) => setTimeout(resolve, 3000)),
-      ]);
-    }
-    return readShellPreferences(app.getPath('userData'));
-  });
+  ipcMain.handle('get_shell_preferences', () => readShellPreferences(app.getPath('userData')));
   ipcMain.handle('save_shell_preferences', (_event, prefs) => (
     writeShellPreferences(app.getPath('userData'), prefs)
   ));
@@ -504,8 +475,8 @@ if (!gotLock) {
         (_webContents, _permission, callback) => callback(false),
       );
     } catch { /* sessions may be unavailable in smoke harnesses */ }
+    migrateLegacyShellPreferencesSync(app.getPath('userData'));
     mainWindow = createMainWindow();
-    shellPrefsMigrationPromise = migrateLegacyShellPreferences(app.getPath('userData'));
     const index = path.join(oneRoot, 'index.html');
     if (app.isPackaged) {
       await mainWindow.loadFile(path.join(app.getAppPath(), 'dist', 'index.html'));
@@ -529,7 +500,6 @@ if (!gotLock) {
 }
 
 app.on('window-all-closed', () => {
-  if (migratingShellPrefs || shellPrefsMigrationPromise) return;
   app.quit();
 });
 

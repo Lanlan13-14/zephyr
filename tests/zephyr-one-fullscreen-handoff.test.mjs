@@ -117,57 +117,38 @@ test('normal and maximized launch windows also navigate without windowed size fl
   }
 });
 
-test('legacy localStorage unlock preference is migrated once into userData JSON so unlock is not silently disabled', () => {
+test('legacy localStorage unlock preference is migrated from LevelDB files without creating any extra BrowserWindow', () => {
   const files = new Map();
+  const fakeBuf = Buffer.from('.....\u0001_zephyr_one.local.v2\u0001{"requireUnlock":true,"syncServerUrl":"https://main.example.com"}.....', 'utf8');
   const ctx = {
-    BrowserWindow: class FakeTmpWin {
-      constructor(opts) {
-        this.opts = opts;
-        ctx.capturedWinOpts = opts;
-      }
-      async loadFile() {}
-      async destroy() { this.dead = true; }
-      get isDestroyed() { return () => false; }
-      webContents = {
-        executeJavaScript: async (script) => {
-          assert.match(script, /zephyr_one\.local\.v2/);
-          return JSON.stringify({ requireUnlock: true, syncServerUrl: 'https://main.example.com' });
-        },
-      };
-    },
-    app: { getPath: () => '/tmp' },
     path,
     fs: {
-      existsSync: () => false,
-      mkdirSync: () => {},
+      readdirSync: () => ['000003.log'],
       readFileSync: (p) => {
-        if (!files.has(p)) throw new Error('ENOENT');
-        return files.get(p);
+        if (String(p).endsWith('one-shell-preferences.json')) {
+          if (!files.has(p)) throw new Error('ENOENT');
+          return files.get(p);
+        }
+        return fakeBuf;
       },
       writeFileSync: (p, content) => { files.set(p, String(content)); },
-      unlinkSync: () => {},
+      mkdirSync: () => {},
     },
-    process: { pid: 999 },
-    console,
-    String,
-    JSON,
-    Object,
+    writeShellPreferences: null,
+    JSON, String, path,
   };
-  ctx.writeShellPreferences = null;
   vm.createContext(ctx);
   vm.runInContext([
     extractFunction(mainSource, 'shellPrefsPath'),
     extractFunction(mainSource, 'readShellPreferences'),
     extractFunction(mainSource, 'writeShellPreferences'),
-    extractFunction(mainSource, 'doMigrateLegacyShellPreferences'),
-  ].join('\n\n') + '\nthis.runMigrate = doMigrateLegacyShellPreferences; this.readPrefs = readShellPreferences;', ctx);
+    extractFunction(mainSource, 'migrateLegacyShellPreferencesSync'),
+  ].join('\n\n') + '\nthis.migrateSync = migrateLegacyShellPreferencesSync; this.readPrefs = readShellPreferences;', ctx);
 
-  return ctx.runMigrate('/userdata').then(() => {
-    assert.equal(ctx.capturedWinOpts.show, false, 'migration window stays invisible');
-    const prefs = ctx.readPrefs('/userdata');
-    assert.equal(prefs.requireUnlock, true, 'requireUnlock must be preserved');
-    assert.equal(prefs.syncServerUrl, 'https://main.example.com');
-  });
+  ctx.migrateSync('/userdata');
+  const prefs = ctx.readPrefs('/userdata');
+  assert.equal(prefs.requireUnlock, true, 'requireUnlock must be preserved from LevelDB log');
+  assert.equal(prefs.syncServerUrl, 'https://main.example.com');
 });
 
 test('renderer persists requireUnlock through shell preference IPC and loads them before boot() runs', () => {
@@ -180,11 +161,8 @@ test('renderer persists requireUnlock through shell preference IPC and loads the
   assert.ok(loadAt >= 0 && startAt > loadAt, 'preferences must be loaded before checking requireUnlock');
 });
 
-test('startup never blocks mainWindow creation on migration, and migration window close cannot trigger app.quit()', () => {
-  const bootStart = mainSource.indexOf('app.whenReady().then(async () => {');
-  const bootBody = mainSource.slice(bootStart);
-  const createAt = bootBody.indexOf('mainWindow = createMainWindow();');
-  const migAt = bootBody.indexOf('migrateLegacyShellPreferences(app.getPath');
-  assert.ok(createAt >= 0 && migAt > createAt, 'mainWindow must be created before any temporary migration window');
-  assert.match(mainSource, /app\.on\('window-all-closed', \(\) => \{\s*if \(migratingShellPrefs \|\| shellPrefsMigrationPromise\) return;\s*app\.quit\(\);/);
+test('entire Electron main process creates exactly ONE BrowserWindow; window-all-closed quits unconditionally', () => {
+  assert.equal(mainSource.match(/new BrowserWindow\(/g)?.length, 1, 'no temporary/migration/product windows allowed');
+  assert.match(mainSource, /app\.on\('window-all-closed', \(\) => \{\s*app\.quit\(\);\s*\}\)/);
+  assert.doesNotMatch(mainSource, /shellPrefsMigrationPromise|migratingShellPrefs/);
 });

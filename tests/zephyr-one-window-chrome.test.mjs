@@ -6,7 +6,7 @@ const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf
 
 test('launch and product share one native window so fullscreen never crosses a window handoff', () => {
     const main = read('zephyr_one/electron/main.mjs');
-    assert.equal(main.match(/new BrowserWindow\(/g)?.length, 2, 'one createMainWindow + one tiny hidden legacy-preference migration window');
+    assert.equal(main.match(/new BrowserWindow\(/g)?.length, 1, 'entire main process must create only one BrowserWindow');
     assert.doesNotMatch(main, /function createProductWindow\(/);
     assert.doesNotMatch(main, /\bproductWindow\b/);
     assert.doesNotMatch(main, /function transferWindowStateAndPresent\(/);
