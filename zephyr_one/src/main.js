@@ -98,23 +98,40 @@ const operationStatus = createOperationStatus();
 function loadLocal() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
-    const data = JSON.parse(raw);
-    state.requireUnlock = data.requireUnlock === true;
-    state.syncServerUrl = data.syncServerUrl || '';
+    if (raw) {
+      const data = JSON.parse(raw);
+      state.requireUnlock = data.requireUnlock === true;
+      state.syncServerUrl = data.syncServerUrl || '';
+    }
   } catch {
     /* ignore */
   }
 }
 
+/* Shell preferences are persisted by the main process to userData so the
+ * launch gate survives reloads/navigation independently of localStorage. */
+async function loadShellPreferences() {
+  if (!state.isElectron) { loadLocal(); return; }
+  try {
+    const prefs = await safeInvoke('get_shell_preferences');
+    if (prefs && typeof prefs === 'object') {
+      state.requireUnlock = prefs.requireUnlock === true;
+      state.syncServerUrl = String(prefs.syncServerUrl || '');
+      return;
+    }
+  } catch { /* fall back to localStorage */ }
+  loadLocal();
+}
+
 function saveLocal() {
-  localStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify({
-      requireUnlock: state.requireUnlock === true,
-      syncServerUrl: state.syncServerUrl || '',
-    }),
-  );
+  const payload = {
+    requireUnlock: state.requireUnlock === true,
+    syncServerUrl: state.syncServerUrl || '',
+  };
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(payload)); } catch { /* ignore */ }
+  if (state.isElectron) {
+    desktopInvoke('save_shell_preferences', payload).catch(() => {});
+  }
 }
 
 async function safeInvoke(cmd, args = {}) {
@@ -467,7 +484,7 @@ function wireLaunchWindowChrome() {
 }
 
 async function boot() {
-  loadLocal();
+  await loadShellPreferences();
   wireLaunchWindowChrome();
   listenRuntimeProgress();
   listenWindowShown();

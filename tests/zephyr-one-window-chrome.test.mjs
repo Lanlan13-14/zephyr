@@ -4,24 +4,28 @@ import test from 'node:test';
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
 
-test('both the launch window and the product window drop the OS frame except on macOS and preserve window state across entry', () => {
+test('launch and product share one native window so fullscreen never crosses a window handoff', () => {
     const main = read('zephyr_one/electron/main.mjs');
-    const start = main.indexOf('function createProductWindow()');
-    const end = main.indexOf('async function startRuntime()');
-    const body = main.slice(start, end);
-    assert.match(body, /frame: mac/);
-    assert.match(body, /titleBarStyle: mac \? 'hiddenInset'/);
-    assert.match(body, /trafficLightPosition: mac \? \{ x: 14, y: 14 \}/);
-    assert.match(body, /wireWindowChrome\(window\)/);
+    assert.equal(main.match(/new BrowserWindow\(/g)?.length, 2, 'one createMainWindow + one tiny hidden legacy-preference migration window');
+    assert.doesNotMatch(main, /function createProductWindow\(/);
+    assert.doesNotMatch(main, /\bproductWindow\b/);
+    assert.doesNotMatch(main, /function transferWindowStateAndPresent\(/);
 
-    const launch = main.slice(main.indexOf('function createMainWindow()'), start);
-    assert.match(launch, /frame: mac/);
-    assert.match(launch, /titleBarStyle: mac \? 'hiddenInset'/);
-    assert.match(launch, /trafficLightPosition: mac \? \{ x: 14, y: 14 \}/);
-    assert.match(launch, /wireWindowChrome\(window\)/);
+    const createBody = main.slice(main.indexOf('function createMainWindow()'), main.indexOf('async function startRuntime()'));
+    assert.match(createBody, /frame: mac/);
+    assert.match(createBody, /titleBarStyle: mac \? 'hiddenInset'/);
+    assert.match(createBody, /trafficLightPosition: mac \? \{ x: 14, y: 14 \}/);
+    assert.match(createBody, /wireWindowChrome\(window\)/);
+    assert.match(createBody, /partition: 'persist:zephyr-one'/);
 
-    assert.match(main, /function transferWindowStateAndPresent\(sourceWindow, targetWindow\)/);
-    assert.match(main, /transferWindowStateAndPresent\(stateSourceWindow, productWindow\)/);
+    const enterBody = main.slice(main.indexOf('async function openProductWindow()'), main.indexOf('function currentWindowState('));
+    assert.match(enterBody, /const window = mainWindow;/);
+    assert.match(enterBody, /window\.loadURL\(target\)/);
+    assert.doesNotMatch(enterBody, /\.setFullScreen\(/);
+    assert.doesNotMatch(enterBody, /\.maximize\(/);
+    assert.doesNotMatch(enterBody, /\.setBounds\(/);
+    assert.doesNotMatch(enterBody, /\.hide\(/);
+    assert.doesNotMatch(enterBody, /\.show\(/);
 });
 
 test('window control IPC is scoped to the requesting window', () => {

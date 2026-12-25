@@ -1,147 +1,181 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 
 const mainSource = fs.readFileSync(new URL('../zephyr_one/electron/main.mjs', import.meta.url), 'utf8');
 
 function extractFunction(source, name) {
-  const start = source.indexOf(`function ${name}(`);
-  assert.ok(start >= 0, `${name} must exist`);
-  const asyncStart = source.lastIndexOf('async ', start);
-  const begin = (asyncStart >= 0 && start - asyncStart === 6) ? asyncStart : start;
+  const idx = source.indexOf(`function ${name}(`);
+  assert.ok(idx >= 0, `${name} must exist`);
+  const asyncAt = source.lastIndexOf('async ', idx);
+  const begin = (asyncAt >= 0 && idx - asyncAt === 6) ? asyncAt : idx;
   let depth = 0;
-  let seenBrace = false;
+  let seen = false;
   for (let i = begin; i < source.length; i++) {
-    if (source[i] === '{') { depth++; seenBrace = true; }
+    if (source[i] === '{') { depth++; seen = true; }
     else if (source[i] === '}') {
       depth--;
-      if (seenBrace && depth === 0) return source.slice(begin, i + 1);
+      if (seen && depth === 0) return source.slice(begin, i + 1);
     }
   }
-  throw new Error(`unterminated function ${name}`);
+  throw new Error(`unterminated ${name}`);
 }
 
-function makeFakeWindow({ fullScreen = false, maximized = false, visible = false, bounds = { x: 50, y: 40, width: 1100, height: 760 } } = {}) {
-  const listeners = new Map();
+function makeMainWindow({ fullScreen = false, maximized = false } = {}) {
   const calls = [];
-  const win = {
+  return {
+    _url: 'file:///app/index.html',
     _fullScreen: fullScreen,
     _maximized: maximized,
-    _visible: visible,
-    _minimized: false,
+    _visible: true,
     _destroyed: false,
-    _bounds: { ...bounds },
     calls,
-    on(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, new Set()); listeners.get(ev).add(fn); return this; },
-    once(ev, fn) {
-      if (!listeners.has(ev)) listeners.set(ev, new Set());
-      const wrap = (...args) => { win.removeListener(ev, wrap); fn(...args); };
-      listeners.get(ev).add(wrap);
-      return this;
-    },
-    removeListener(ev, fn) { listeners.get(ev)?.delete(fn); return this; },
-    emit(ev) { for (const fn of [...(listeners.get(ev) || [])]) fn(); },
     isDestroyed() { return this._destroyed; },
     isFullScreen() { return this._fullScreen; },
     isMaximized() { return this._maximized; },
-    isMinimized() { return this._minimized; },
+    isMinimized() { return false; },
     isVisible() { return this._visible; },
-    getBounds() { return { ...this._bounds }; },
-    getNormalBounds() { return { ...this._bounds }; },
-    setBounds(b) { this._bounds = { ...b }; calls.push(['setBounds', b]); },
-    setFullScreen(v) { this._requestedFullScreen = v; calls.push(['setFullScreen', v]); },
-    maximize() { this._requestedMaximize = true; calls.push(['maximize']); },
-    unmaximize() { calls.push(['unmaximize']); },
-    minimize() { this._minimized = true; calls.push(['minimize']); },
+    webContents: {
+      getURL() { return win._url; },
+      send(...args) { calls.push(['send', ...args]); },
+    },
+    async loadURL(url) { this._url = url; calls.push(['loadURL', url]); },
     show() { this._visible = true; calls.push(['show']); },
-    showInactive() { this._visible = true; calls.push(['showInactive']); },
+    hide() { this._visible = false; calls.push(['hide']); },
     focus() { calls.push(['focus']); },
-    webContents: { send(...args) { calls.push(['send', ...args]); } },
+    setFullScreen(v) { this._fullScreen = v; calls.push(['setFullScreen', v]); },
+    maximize() { this._maximized = true; calls.push(['maximize']); },
+    setBounds(b) { calls.push(['setBounds', b]); },
   };
-  return win;
 }
+let win;
 
-function loadTransfer() {
+function loadOpenProductWindow({ initialMainWindow, runtimeReady = true }) {
+  win = initialMainWindow;
+  const sentCookies = [];
   const code = [
     extractFunction(mainSource, 'currentWindowState'),
-    extractFunction(mainSource, 'waitForWindowState'),
-    extractFunction(mainSource, 'transferWindowStateAndPresent'),
-  ].join('\n\n') + '\nthis.transferWindowStateAndPresent = transferWindowStateAndPresent;';
+    extractFunction(mainSource, 'openProductWindow'),
+  ].join('\n\n') + '\nthis.openProductWindow = openProductWindow;';
+
   const ctx = {
-    setTimeout, clearTimeout, setInterval, clearInterval, Promise,
+    mainWindow: win,
+    productEntered: false,
+    runtimeInfo: () => (runtimeReady ? { running: true, baseUrl: 'http://127.0.0.1:40123' } : { running: false, baseUrl: '' }),
+    sessionCookie: () => ({ url: 'http://127.0.0.1:40123', name: 'zephyr_sid', value: 'abc' }),
+    session: {
+      fromPartition: (name) => {
+        assert.equal(name, 'persist:zephyr-one');
+        return {
+          cookies: {
+            remove: async () => {},
+            set: async (c) => { sentCookies.push(c); },
+          },
+        };
+      },
+    },
+    localAppUrl: () => 'http://127.0.0.1:40123/app.html?zephyrOne=1',
+    currentBaseUrl: () => 'http://127.0.0.1:40123',
+    currentCorePid: () => 1234,
+    writeUiReadyMarker: () => {},
+    fetch: async () => ({ ok: false }),
+    process: { env: {} },
+    Promise,
   };
   vm.createContext(ctx);
   vm.runInContext(code, ctx);
-  return ctx.transferWindowStateAndPresent;
+  return { openProductWindow: ctx.openProductWindow, sentCookies };
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+test('fullscreen launch navigates the SAME native window in place without touching fullscreen, size, show or hide', async () => {
+  const main = makeMainWindow({ fullScreen: true, maximized: true });
+  const { openProductWindow, sentCookies } = loadOpenProductWindow({ initialMainWindow: main });
 
-test('fullscreen launch hands over to a hidden fullscreen target before showing it (no fullscreen jump)', async () => {
-  const transfer = loadTransfer();
-  const launch = makeFakeWindow({ fullScreen: true, maximized: true, visible: true });
-  launch._zephyrWasFullScreen = true;
-  launch._zephyrWasMaximized = true;
-  launch._zephyrLastNormalBounds = { x: 120, y: 80, width: 1200, height: 800 };
-  const product = makeFakeWindow({ fullScreen: false, maximized: false, visible: false });
+  const info = await openProductWindow();
+  assert.equal(info.baseUrl, 'http://127.0.0.1:40123');
+  assert.equal(win, main, 'mainWindow identity must never change');
+  assert.equal(main.isFullScreen(), true, 'fullscreen must stay true throughout entry');
+  assert.equal(main.isMaximized(), true);
+  assert.equal(main._url, 'http://127.0.0.1:40123/app.html?zephyrOne=1');
+  assert.equal(sentCookies.length, 1);
 
-  const pending = transfer(launch, product);
-  assert.equal(typeof pending?.then, 'function', 'transfer must be awaitable');
-
-  await sleep(20);
-  // Still waiting for the OS fullscreen transition while hidden.
-  assert.equal(product.calls.some((c) => c[0] === 'show'), false, 'must not show a windowed product frame before fullscreen settles');
-  assert.deepEqual(product.calls.find((c) => c[0] === 'setFullScreen'), ['setFullScreen', true]);
-  assert.deepEqual(product._bounds, { x: 120, y: 80, width: 1200, height: 800 }, 'restore normal bounds for later exit-fullscreen');
-
-  // OS finishes entering fullscreen while target is still hidden.
-  product._fullScreen = true;
-  product._bounds = { x: 0, y: 0, width: 1920, height: 1080 };
-  product.emit('enter-full-screen');
-  await pending;
-
-  const showIndex = product.calls.findIndex((c) => c[0] === 'show');
-  const fsIndex = product.calls.findIndex((c) => c[0] === 'setFullScreen');
-  assert.ok(fsIndex >= 0 && showIndex > fsIndex, 'setFullScreen(true) must be issued before show()');
-  assert.equal(product.isFullScreen(), true);
-  assert.equal(product.isVisible(), true);
+  // Must NEVER touch window geometry or visibility/fullscreen during handoff.
+  assert.deepEqual(main.calls.filter((c) => c[0] !== 'loadURL' && c[0] !== 'send'), []);
+  assert.equal(main.calls.filter((c) => c[0] === 'loadURL').length, 1);
 });
 
-test('maximized launch maximizes the hidden target before presenting it', async () => {
-  const transfer = loadTransfer();
-  const launch = makeFakeWindow({ fullScreen: false, maximized: true, visible: true });
-  launch._zephyrWasMaximized = true;
-  const product = makeFakeWindow({ visible: false });
-
-  const pending = transfer(launch, product);
-  await sleep(20);
-  assert.equal(product.calls.some((c) => c[0] === 'show'), false, 'must not show before maximize settles');
-  product._maximized = true;
-  product.emit('maximize');
-  await pending;
-  const maxIndex = product.calls.findIndex((c) => c[0] === 'maximize');
-  const showIndex = product.calls.findIndex((c) => c[0] === 'show');
-  assert.ok(maxIndex >= 0 && showIndex > maxIndex);
+test('normal and maximized launch windows also navigate without windowed size flashes', async () => {
+  for (const init of [{ fullScreen: false, maximized: true }, { fullScreen: false, maximized: false }]) {
+    const main = makeMainWindow(init);
+    const { openProductWindow } = loadOpenProductWindow({ initialMainWindow: main });
+    await openProductWindow();
+    assert.equal(main.isFullScreen(), init.fullScreen);
+    assert.equal(main.isMaximized(), init.maximized);
+    assert.deepEqual(main.calls.filter((c) => c[0] !== 'loadURL' && c[0] !== 'send'), []);
+  }
 });
 
-test('handoff resolves via bounded fallback if a platform emits no fullscreen event for a hidden window', async () => {
-  const transfer = loadTransfer();
-  const launch = makeFakeWindow({ fullScreen: true, visible: true });
-  const product = makeFakeWindow({ visible: false });
-  const pending = transfer(launch, product);
-  setTimeout(() => { product._fullScreen = true; }, 60);
-  await pending;
-  assert.equal(product.isFullScreen(), true);
-  assert.equal(product.isVisible(), true);
+test('legacy localStorage unlock preference is migrated once into userData JSON so unlock is not silently disabled', () => {
+  const files = new Map();
+  const ctx = {
+    BrowserWindow: class FakeTmpWin {
+      constructor(opts) {
+        this.opts = opts;
+        ctx.capturedWinOpts = opts;
+      }
+      async loadFile() {}
+      async destroy() { this.dead = true; }
+      get isDestroyed() { return () => false; }
+      webContents = {
+        executeJavaScript: async (script) => {
+          assert.match(script, /zephyr_one\.local\.v2/);
+          return JSON.stringify({ requireUnlock: true, syncServerUrl: 'https://main.example.com' });
+        },
+      };
+    },
+    app: { getPath: () => '/tmp' },
+    path,
+    fs: {
+      existsSync: () => false,
+      mkdirSync: () => {},
+      readFileSync: (p) => {
+        if (!files.has(p)) throw new Error('ENOENT');
+        return files.get(p);
+      },
+      writeFileSync: (p, content) => { files.set(p, String(content)); },
+      unlinkSync: () => {},
+    },
+    process: { pid: 999 },
+    console,
+    String,
+    JSON,
+    Object,
+  };
+  ctx.writeShellPreferences = null;
+  vm.createContext(ctx);
+  vm.runInContext([
+    extractFunction(mainSource, 'shellPrefsPath'),
+    extractFunction(mainSource, 'readShellPreferences'),
+    extractFunction(mainSource, 'writeShellPreferences'),
+    extractFunction(mainSource, 'migrateLegacyShellPreferences'),
+  ].join('\n\n') + '\nthis.runMigrate = migrateLegacyShellPreferences; this.readPrefs = readShellPreferences;', ctx);
+
+  return ctx.runMigrate('/userdata').then(() => {
+    assert.equal(ctx.capturedWinOpts.show, false, 'migration window stays invisible');
+    const prefs = ctx.readPrefs('/userdata');
+    assert.equal(prefs.requireUnlock, true, 'requireUnlock must be preserved');
+    assert.equal(prefs.syncServerUrl, 'https://main.example.com');
+  });
 });
 
-test('openProductWindow awaits transfer before hiding the launch window', () => {
-  const start = mainSource.indexOf('async function openProductWindow()');
-  const end = mainSource.indexOf('function currentWindowState(', start);
-  const body = mainSource.slice(start, end);
-  const loadAt = body.indexOf('await productWindow.loadURL(target)');
-  const transferAt = body.indexOf('await transferWindowStateAndPresent(stateSourceWindow, productWindow)');
-  const hideAt = body.indexOf('mainWindow.hide()');
-  assert.ok(loadAt >= 0 && transferAt > loadAt && hideAt > transferAt, 'load -> await transfer -> hide launch window');
+test('renderer persists requireUnlock through shell preference IPC and loads them before boot() runs', () => {
+  const renderer = fs.readFileSync(new URL('../zephyr_one/src/main.js', import.meta.url), 'utf8');
+  assert.match(renderer, /function loadShellPreferences\(\)/);
+  assert.match(renderer, /safeInvoke\('get_shell_preferences'\)/);
+  assert.match(renderer, /desktopInvoke\('save_shell_preferences', payload\)/);
+  const loadAt = renderer.indexOf('await loadShellPreferences();');
+  const startAt = renderer.lastIndexOf('await startAndEnter();');
+  assert.ok(loadAt >= 0 && startAt > loadAt, 'preferences must be loaded before checking requireUnlock');
 });

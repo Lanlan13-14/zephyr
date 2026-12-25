@@ -16,8 +16,9 @@ test('runtime hands the authenticated session to a top-level loopback window', (
   assert.doesNotMatch(runtime, /domain:\s*'127\.0\.0\.1'/);
   assert.match(main, /cookies\.remove\(cookie\.url, cookie\.name\)/);
   assert.match(main, /cookies\.set\(cookie\)/);
-  assert.match(main, /productWindow\.loadURL\(target\)/);
-  assert.match(main, /mainWindow\.hide\(\)/);
+  assert.match(main, /window\.loadURL\(target\)/);
+  assert.doesNotMatch(main, /productWindow\.loadURL/);
+  assert.doesNotMatch(main, /mainWindow\.hide\(\)/);
   assert.match(main, /preload: preloadPath\(\)/);
 });
 

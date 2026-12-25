@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { capabilities, unlock, unlockReason, unlockWindows } from './auth.mjs';
@@ -42,15 +43,80 @@ const identity = createShellIdentity();
 const windowsRelease = process.platform === 'win32' && app.isPackaged;
 
 let mainWindow = null;
-let productWindow = null;
 let watchersStarted = false;
 let enteringProduct = null;
+let productEntered = false;
 
 function emitRuntimeProgress(pct, message) {
   const payload = { pct: Number(pct) || 0, message: String(message || '') };
-  for (const window of [mainWindow, productWindow]) {
-    if (!window || window.isDestroyed()) continue;
-    window.webContents.send('runtime_progress', payload);
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('runtime_progress', payload);
+}
+
+/* Shell-local preferences (requireUnlock, syncServerUrl) live in a small JSON
+ * file under userData rather than session-partitioned localStorage, so moving
+ * the product into the launch window never drops the user's unlock toggle. */
+function shellPrefsPath(userDataDir) {
+  return path.join(userDataDir, 'zephyr-data', 'one-shell-preferences.json');
+}
+
+function readShellPreferences(userDataDir) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(shellPrefsPath(userDataDir), 'utf8'));
+    return {
+      requireUnlock: raw?.requireUnlock === true,
+      syncServerUrl: String(raw?.syncServerUrl || ''),
+    };
+  } catch { return null; }
+}
+
+function writeShellPreferences(userDataDir, prefs) {
+  const next = {
+    requireUnlock: prefs?.requireUnlock === true,
+    syncServerUrl: String(prefs?.syncServerUrl || ''),
+  };
+  const target = shellPrefsPath(userDataDir);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, JSON.stringify(next, null, 2));
+  return next;
+}
+
+/* One-time migration from the legacy launch window's default-session
+ * localStorage (partition is fixed at BrowserWindow creation, so read it in a
+ * tiny offscreen file:// page on defaultSession, never running shell boot). */
+async function migrateLegacyShellPreferences(userDataDir) {
+  if (readShellPreferences(userDataDir)) return;
+  let tmpWin = null;
+  let tmpHtml = '';
+  try {
+    tmpHtml = path.join(app.getPath('temp'), `zephyr-one-prefs-migrate-${process.pid}.html`);
+    fs.writeFileSync(tmpHtml, '<!doctype html><meta charset="utf-8"><title>migrate</title>');
+    tmpWin = new BrowserWindow({
+      width: 64,
+      height: 64,
+      show: false,
+      skipTaskbar: true,
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    });
+    await tmpWin.loadFile(tmpHtml);
+    const raw = await tmpWin.webContents.executeJavaScript(
+      "localStorage.getItem('zephyr_one.local.v2')",
+      true,
+    );
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      writeShellPreferences(userDataDir, {
+        requireUnlock: parsed?.requireUnlock === true,
+        syncServerUrl: String(parsed?.syncServerUrl || ''),
+      });
+    } else {
+      writeShellPreferences(userDataDir, { requireUnlock: false, syncServerUrl: '' });
+    }
+  } catch {
+    writeShellPreferences(userDataDir, { requireUnlock: false, syncServerUrl: '' });
+  } finally {
+    if (tmpWin && !tmpWin.isDestroyed()) tmpWin.destroy();
+    try { if (tmpHtml) fs.unlinkSync(tmpHtml); } catch { /* ignore */ }
   }
 }
 
@@ -80,47 +146,13 @@ function syncWindowBackground(window) {
 }
 
 function createMainWindow() {
-  const mac = process.platform === 'darwin';
-  const window = new BrowserWindow({
-    width: 1100,
-    height: 760,
-    minWidth: 880,
-    minHeight: 600,
-    title: 'Zephyr One',
-    show: false,
-    autoHideMenuBar: true,
-    backgroundColor: windowBackgroundColor(),
-    icon: windowIconPath(),
-    frame: mac,
-    titleBarStyle: mac ? 'hiddenInset' : 'default',
-    trafficLightPosition: mac ? { x: 14, y: 14 } : undefined,
-    webPreferences: {
-      preload: preloadPath(),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-  wireWindowChrome(window);
-  /* The overlay's CSS animation starts when the document loads. A hidden
-   * window still loads, so waiting for ready-to-show lets the blossom finish
-   * before the user ever sees the window. Show as soon as the DOM exists,
-   * then let the renderer restart the sequence on zephyr-one:shown. */
-  window.webContents.once('dom-ready', () => {
-    if (window.isDestroyed()) return;
-    window.show();
-    window.webContents.send('zephyr-one:shown');
-  });
-  window.on('closed', () => {
-    mainWindow = null;
-  });
-  return window;
-}
-
-function createProductWindow() {
-  // macOS keeps the native traffic lights, inset into the page header.
-  // Windows and Linux drop the OS title bar: the page header is the window
-  // chrome. It stays hidden until transferWindowStateAndPresent settles.
+  // The launch overlay and the embedded product live in ONE native window.
+  // Using two BrowserWindows forced a fullscreen re-creation on a fresh window
+  // at desktop (top-left) coordinates, producing a visible flash/jump before
+  // the OS finished switching Spaces/fullscreen. Keeping one window preserves
+  // fullscreen/maximized state natively across the in-place loadURL().
+  // webPreferences match the product window (dedicated cookie partition,
+  // contextIsolation, no nodeIntegration, https-only external links).
   const mac = process.platform === 'darwin';
   const window = new BrowserWindow({
     width: 1100,
@@ -145,36 +177,35 @@ function createProductWindow() {
   });
   wireWindowChrome(window);
   window.webContents.setWindowOpenHandler(({ url }) => {
-    /* The product window may only ever show the loopback core origin.
-     * External pages (help, releases) open in the OS browser via
-     * shell.openExternal; anything else is denied without launching. */
     const origin = currentBaseUrl();
-    if (origin && url.startsWith(origin)) {
-      return { action: 'deny' };
-    }
-    if (url.startsWith('https://')) {
-      shell.openExternal(url).catch(() => {});
-    }
+    if (origin && url.startsWith(origin)) return { action: 'deny' };
+    if (url.startsWith('https://')) shell.openExternal(url).catch(() => {});
     return { action: 'deny' };
   });
   window.webContents.on('will-navigate', (event, url) => {
-    const origin = currentBaseUrl();
-    if (!origin) return;
     if (url === 'about:blank') return;
-    if (!url.startsWith(origin)) event.preventDefault();
+    const origin = currentBaseUrl();
+    // Allow in-place navigation to the local core loopback origin; before the
+    // runtime exists, allow the launch shell's own local/dev URL.
+    if (origin && url.startsWith(origin)) return;
+    if (!productEntered) {
+      if (url.startsWith('file://') || (process.env.ELECTRON_RENDERER_URL && url.startsWith(process.env.ELECTRON_RENDERER_URL))) return;
+    }
+    event.preventDefault();
   });
   window.webContents.on('did-fail-load', (event) => {
     appendRuntimeLog(
       app.getPath('userData'),
-      `product window failed to load ${event.validatedURL || ''}: ${event.errorCode} ${event.errorDescription || ''}`,
+      `window failed to load ${event.validatedURL || ''}: ${event.errorCode} ${event.errorDescription || ''}`,
     );
   });
-  window.on('close', () => {
-    app.quit();
+  window.webContents.once('dom-ready', () => {
+    if (window.isDestroyed()) return;
+    window.show();
+    window.webContents.send('zephyr-one:shown');
   });
-  window.on('closed', () => {
-    productWindow = null;
-  });
+  window.on('close', () => { app.quit(); });
+  window.on('closed', () => { mainWindow = null; });
   return window;
 }
 
@@ -195,10 +226,10 @@ async function startRuntime() {
     spawnPickerWatcher({
       identity,
       dialog,
-      getWindow: () => productWindow || mainWindow,
+      getWindow: () => mainWindow,
     });
     spawnThemeWatcher({
-      getWindows: () => [mainWindow, productWindow].filter(Boolean),
+      getWindows: () => [mainWindow].filter(Boolean),
       iconsDir: iconsDir(),
       persistAppearance: (appearance) => writeLaunchAppearance(app.getPath('userData'), appearance),
     });
@@ -210,6 +241,7 @@ async function startRuntime() {
 
 async function restartProduct() {
   try { await stopRuntime(); } catch { /* best effort */ }
+  productEntered = false;
   await startRuntime();
   return enterProduct();
 }
@@ -227,8 +259,9 @@ async function openProductWindow() {
   if (!info.running || !info.baseUrl) {
     throw new Error('embedded product is not ready for trusted entry');
   }
-  if (!productWindow || productWindow.isDestroyed()) {
-    productWindow = createProductWindow();
+  const window = mainWindow;
+  if (!window || window.isDestroyed()) {
+    throw new Error('Zephyr One main window is unavailable');
   }
   const cookie = sessionCookie();
   const oneSession = session.fromPartition('persist:zephyr-one', { cache: true });
@@ -247,12 +280,17 @@ async function openProductWindow() {
       instanceId: body.instanceId || '',
     });
   } catch { /* smoke harness only */ }
-  const stateSourceWindow = (!productWindow._zephyrPresentedOnce && mainWindow && !mainWindow.isDestroyed())
-    ? mainWindow
-    : productWindow;
-  await productWindow.loadURL(target);
-  await transferWindowStateAndPresent(stateSourceWindow, productWindow);
-  if (mainWindow && !mainWindow.isDestroyed() && mainWindow !== productWindow) mainWindow.hide();
+
+  if (window.isDestroyed()) return info;
+  // In-place navigation on the existing visible native window. Never create a
+  // second window, never hide/show, and never call setFullScreen()/setBounds():
+  // the OS keeps the current fullscreen Space / maximized state untouched.
+  if (!productEntered || window.webContents.getURL() !== target) {
+    await window.loadURL(target);
+  }
+  if (window.isDestroyed()) throw new Error('Zephyr One main window closed during entry');
+  productEntered = true;
+  window.webContents.send('zephyr-one:window-state', currentWindowState(window));
   return info;
 }
 
@@ -275,94 +313,6 @@ function recordNormalBounds(window) {
         window._zephyrLastNormalBounds = { ...b };
       }
     }
-  } catch { /* ignore */ }
-}
-
-function waitForWindowState(targetWindow, predicate, eventNames, timeoutMs = 2000) {
-  if (!targetWindow || targetWindow.isDestroyed() || predicate()) return Promise.resolve();
-  return new Promise((resolve) => {
-    let settled = false;
-    let poll = null;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (poll) clearInterval(poll);
-      for (const name of eventNames) targetWindow.removeListener(name, finish);
-      resolve();
-    };
-    const timer = setTimeout(finish, timeoutMs);
-    for (const name of eventNames) targetWindow.once(name, finish);
-    // Polling covers platforms where maximize/fullscreen state settles without
-    // a discrete event on a still-hidden window.
-    poll = setInterval(() => {
-      if (!targetWindow || targetWindow.isDestroyed() || predicate()) finish();
-    }, 25);
-    if (typeof poll.unref === 'function') poll.unref();
-  });
-}
-
-async function transferWindowStateAndPresent(sourceWindow, targetWindow) {
-  if (!targetWindow || targetWindow.isDestroyed()) return;
-  const src = sourceWindow && !sourceWindow.isDestroyed() ? sourceWindow : targetWindow;
-  const st = currentWindowState(src);
-  let normalBounds = src._zephyrLastNormalBounds || null;
-  if (!normalBounds) {
-    try {
-      normalBounds = typeof src.getNormalBounds === 'function' ? src.getNormalBounds() : src.getBounds();
-    } catch { normalBounds = null; }
-  }
-  if (normalBounds && normalBounds.width > 0 && normalBounds.height > 0 && src !== targetWindow) {
-    try {
-      targetWindow.setBounds(normalBounds);
-      targetWindow._zephyrLastNormalBounds = { ...normalBounds };
-    } catch { /* ignore */ }
-  }
-  targetWindow._zephyrWasMaximized = st.maximized && !st.fullScreen;
-  targetWindow._zephyrWasFullScreen = st.fullScreen;
-  targetWindow._zephyrIsMinimized = st.minimized;
-  targetWindow._zephyrPresentedOnce = true;
-
-  // Apply display state while targetWindow is still hidden. Showing first and
-  // calling setFullScreen()/maximize() afterwards paints a windowed frame and
-  // then visibly jumps to fullscreen as the OS finishes the transition.
-  if (st.fullScreen) {
-    if (!targetWindow.isFullScreen()) {
-      targetWindow.setFullScreen(true);
-      await waitForWindowState(targetWindow, () => targetWindow.isFullScreen(), ['enter-full-screen']);
-    }
-  } else if (st.maximized && !targetWindow.isMinimized()) {
-    if (!targetWindow.isMaximized()) {
-      targetWindow.maximize();
-      await waitForWindowState(targetWindow, () => targetWindow.isMaximized(), ['maximize']);
-    }
-  }
-
-  if (targetWindow.isDestroyed()) return;
-  if (st.minimized) {
-    if (st.fullScreen || st.maximized) {
-      targetWindow.once('restore', () => {
-        if (targetWindow.isDestroyed()) return;
-        if (st.fullScreen && !targetWindow.isFullScreen()) targetWindow.setFullScreen(true);
-        else if (st.maximized && !targetWindow.isMaximized()) targetWindow.maximize();
-        try {
-          targetWindow.webContents.send('zephyr-one:window-state', currentWindowState(targetWindow));
-        } catch { /* ignore */ }
-      });
-    }
-    if (!targetWindow.isMinimized()) {
-      try { targetWindow.showInactive(); } catch { /* ignore */ }
-      targetWindow.minimize();
-    }
-  } else {
-    if (!targetWindow.isVisible()) targetWindow.show();
-    targetWindow.focus();
-    // Re-assert after show for platforms that drop state on first visibility.
-    if (st.fullScreen && !targetWindow.isFullScreen()) targetWindow.setFullScreen(true);
-    else if (st.maximized && !st.fullScreen && !targetWindow.isMaximized()) targetWindow.maximize();
-  }
-  try {
-    targetWindow.webContents.send('zephyr-one:window-state', currentWindowState(targetWindow));
   } catch { /* ignore */ }
 }
 
@@ -423,7 +373,7 @@ function wireIpc() {
   /* Window-bound commands act only on the sender's own window.
    * event.senderFrame is the authoritative sender: a null frame or a frame
    * whose window is gone means the caller is not one of our windows, so the
-   * handler refuses instead of touching mainWindow/productWindow. */
+   * handler refuses instead of touching the main window. */
   function senderWindow(event) {
     try {
       const window = BrowserWindow.fromWebContents(event.sender);
@@ -493,18 +443,21 @@ function wireIpc() {
     }
     return unlock(unlockReason(payload));
   });
+  ipcMain.handle('get_shell_preferences', () => readShellPreferences(app.getPath('userData')));
+  ipcMain.handle('save_shell_preferences', (_event, prefs) => (
+    writeShellPreferences(app.getPath('userData'), prefs)
+  ));
   ipcMain.handle('get_launch_appearance', () => readLaunchAppearance(app.getPath('userData')));
   function setLaunchAppearance(appearance) {
     const next = writeLaunchAppearance(app.getPath('userData'), appearance);
     nativeTheme.themeSource = next.autoTheme ? 'system' : next.theme;
     syncWindowBackground(mainWindow);
-    syncWindowBackground(productWindow);
     return next;
   }
   ipcMain.handle('set_launch_appearance', (_event, appearance) => setLaunchAppearance(appearance));
   ipcMain.handle('launch_appearance_changed', (_event, appearance) => setLaunchAppearance(appearance));
   ipcMain.handle('set_theme_icon', (_event, theme) => (
-    applyThemeIcon([mainWindow, productWindow].filter(Boolean), iconsDir(), theme)
+    applyThemeIcon([mainWindow].filter(Boolean), iconsDir(), theme)
   ));
   ipcMain.handle('runtime_start', () => startRuntime());
   ipcMain.handle('runtime_enter', () => enterProduct());
@@ -523,11 +476,10 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    const window = productWindow || mainWindow;
-    if (!window) return;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
   });
 
   app.whenReady().then(async () => {
@@ -548,6 +500,7 @@ if (!gotLock) {
         (_webContents, _permission, callback) => callback(false),
       );
     } catch { /* sessions may be unavailable in smoke harnesses */ }
+    await migrateLegacyShellPreferences(app.getPath('userData'));
     mainWindow = createMainWindow();
     const index = path.join(oneRoot, 'index.html');
     if (app.isPackaged) {
