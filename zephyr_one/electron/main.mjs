@@ -46,6 +46,7 @@ let mainWindow = null;
 let watchersStarted = false;
 let enteringProduct = null;
 let productEntered = false;
+let migratingShellPrefs = false;
 
 function emitRuntimeProgress(pct, message) {
   const payload = { pct: Number(pct) || 0, message: String(message || '') };
@@ -84,8 +85,18 @@ function writeShellPreferences(userDataDir, prefs) {
 /* One-time migration from the legacy launch window's default-session
  * localStorage (partition is fixed at BrowserWindow creation, so read it in a
  * tiny offscreen file:// page on defaultSession, never running shell boot). */
-async function migrateLegacyShellPreferences(userDataDir) {
+function migrateLegacyShellPreferences(userDataDir) {
+  if (readShellPreferences(userDataDir)) return Promise.resolve();
+  if (shellPrefsMigrationPromise) return shellPrefsMigrationPromise;
+  shellPrefsMigrationPromise = doMigrateLegacyShellPreferences(userDataDir).finally(() => {
+    shellPrefsMigrationPromise = null;
+  });
+  return shellPrefsMigrationPromise;
+}
+
+async function doMigrateLegacyShellPreferences(userDataDir) {
   if (readShellPreferences(userDataDir)) return;
+  migratingShellPrefs = true;
   let tmpWin = null;
   let tmpHtml = '';
   try {
@@ -103,41 +114,24 @@ async function migrateLegacyShellPreferences(userDataDir) {
       "localStorage.getItem('zephyr_one.local.v2')",
       true,
     );
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      writeShellPreferences(userDataDir, {
-        requireUnlock: parsed?.requireUnlock === true,
-        syncServerUrl: String(parsed?.syncServerUrl || ''),
-      });
-    } else {
-      writeShellPreferences(userDataDir, { requireUnlock: false, syncServerUrl: '' });
+    if (!readShellPreferences(userDataDir)) {
+      let prefs = { requireUnlock: false, syncServerUrl: '' };
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          prefs = {
+            requireUnlock: parsed?.requireUnlock === true,
+            syncServerUrl: String(parsed?.syncServerUrl || ''),
+          };
+        } catch { /* keep defaults */ }
+      }
+      writeShellPreferences(userDataDir, prefs);
     }
-  } catch {
-    writeShellPreferences(userDataDir, { requireUnlock: false, syncServerUrl: '' });
-  } finally {
+  } catch { /* non-fatal */ } finally {
     if (tmpWin && !tmpWin.isDestroyed()) tmpWin.destroy();
     try { if (tmpHtml) fs.unlinkSync(tmpHtml); } catch { /* ignore */ }
+    migratingShellPrefs = false;
   }
-}
-
-function iconsDir() {
-  if (app.isPackaged) return path.join(process.resourcesPath, 'runtime-icons');
-  return path.join(oneRoot, 'platform_assets', 'desktop', 'runtime-icons');
-}
-
-function windowIconPath() {
-  // Packaged assets live outside app.asar; bundle artwork is only a build input.
-  if (app.isPackaged) return path.join(iconsDir(), 'zephyr-one-frost.png');
-  return path.join(oneRoot, 'platform_assets', 'desktop', 'icons', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
-}
-
-function preloadPath() {
-  return path.join(here, 'preload.cjs');
-}
-
-function windowBackgroundColor() {
-  const appearance = readLaunchAppearance(app.getPath('userData'));
-  return appearance.theme === 'light' ? '#f5f5f7' : '#101114';
 }
 
 function syncWindowBackground(window) {
@@ -443,7 +437,17 @@ function wireIpc() {
     }
     return unlock(unlockReason(payload));
   });
-  ipcMain.handle('get_shell_preferences', () => readShellPreferences(app.getPath('userData')));
+  ipcMain.handle('get_shell_preferences', async () => {
+    const existing = readShellPreferences(app.getPath('userData'));
+    if (existing) return existing;
+    if (shellPrefsMigrationPromise) {
+      await Promise.race([
+        shellPrefsMigrationPromise,
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]);
+    }
+    return readShellPreferences(app.getPath('userData'));
+  });
   ipcMain.handle('save_shell_preferences', (_event, prefs) => (
     writeShellPreferences(app.getPath('userData'), prefs)
   ));
@@ -500,8 +504,8 @@ if (!gotLock) {
         (_webContents, _permission, callback) => callback(false),
       );
     } catch { /* sessions may be unavailable in smoke harnesses */ }
-    await migrateLegacyShellPreferences(app.getPath('userData'));
     mainWindow = createMainWindow();
+    shellPrefsMigrationPromise = migrateLegacyShellPreferences(app.getPath('userData'));
     const index = path.join(oneRoot, 'index.html');
     if (app.isPackaged) {
       await mainWindow.loadFile(path.join(app.getAppPath(), 'dist', 'index.html'));
@@ -525,6 +529,7 @@ if (!gotLock) {
 }
 
 app.on('window-all-closed', () => {
+  if (migratingShellPrefs || shellPrefsMigrationPromise) return;
   app.quit();
 });
 
