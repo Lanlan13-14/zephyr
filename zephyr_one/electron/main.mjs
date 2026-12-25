@@ -115,6 +115,26 @@ function migrateLegacyShellPreferencesSync(userDataDir) {
   writeShellPreferences(userDataDir, { requireUnlock: false, syncServerUrl: '' });
 }
 
+function iconsDir() {
+  if (app.isPackaged) return path.join(process.resourcesPath, 'runtime-icons');
+  return path.join(oneRoot, 'platform_assets', 'desktop', 'runtime-icons');
+}
+
+function windowIconPath() {
+  // Packaged assets live outside app.asar; bundle artwork is only a build input.
+  if (app.isPackaged) return path.join(iconsDir(), 'zephyr-one-frost.png');
+  return path.join(oneRoot, 'platform_assets', 'desktop', 'icons', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+}
+
+function preloadPath() {
+  return path.join(here, 'preload.cjs');
+}
+
+function windowBackgroundColor() {
+  const appearance = readLaunchAppearance(app.getPath('userData'));
+  return appearance.theme === 'light' ? '#f5f5f7' : '#101114';
+}
+
 function syncWindowBackground(window) {
   if (!window || window.isDestroyed()) return;
   try { window.setBackgroundColor(windowBackgroundColor()); } catch { /* window is closing */ }
@@ -475,7 +495,7 @@ if (!gotLock) {
         (_webContents, _permission, callback) => callback(false),
       );
     } catch { /* sessions may be unavailable in smoke harnesses */ }
-    migrateLegacyShellPreferencesSync(app.getPath('userData'));
+    try { migrateLegacyShellPreferencesSync(app.getPath('userData')); } catch { /* ignore */ }
     mainWindow = createMainWindow();
     const index = path.join(oneRoot, 'index.html');
     if (app.isPackaged) {
@@ -496,6 +516,11 @@ if (!gotLock) {
           appendRuntimeLog(app.getPath('userData'), `runtime start failed: ${error.message}`);
         });
     }
+  }).catch((error) => {
+    try {
+      appendRuntimeLog(app.getPath('userData'), `fatal startup error: ${error?.stack || error?.message || error}`);
+    } catch { /* ignore */ }
+    app.exit(1);
   });
 }
 
