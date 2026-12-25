@@ -129,7 +129,7 @@ async function fetchCatalog(locale) {
         }
     } catch {}
     const url = new URL(`./locales/${loc}.json`, import.meta.url);
-    url.searchParams.set('v', '20261224-ui41');
+    url.searchParams.set('v', '20261225-ui42');
     const res = await fetch(url.href, { credentials: 'same-origin' });
     if (!res.ok) throw new Error(`i18n catalog ${loc} HTTP ${res.status}`);
     const dict = await res.json();

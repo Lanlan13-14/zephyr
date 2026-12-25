@@ -4,14 +4,14 @@ import { reduceParentKeyboardMessage } from './ssh-keyboard/bridge.js?v=20260723
 import { applyZephyrColorScheme, DEFAULT_CUSTOM_THEME_COLORS, normalizeCustomThemeColors, zephyrBrandIconHtml, zephyrDefaultBrandName, zephyrFaviconHref, zephyrResolveBrandName } from './theme-runtime.js?v=20260810-one-brand2';
 import { createNotesController } from './notes.js?v=20261028-ui132';
 import { renderMarkdown as renderMarkdownCore, renderInlineMarkdown as renderInlineMarkdownCore } from './markdown.js?v=20260720-notes-md1';
-import { t, initI18n, setLocale, getLocale, applyDomI18n, onLocaleChange, formatDateTime } from './i18n/runtime.js?v=20261224-ui41';
+import { t, initI18n, setLocale, getLocale, applyDomI18n, onLocaleChange, formatDateTime } from './i18n/runtime.js?v=20261225-ui42';
 import { localizeActivityMessage } from './activity-i18n.js?v=20261028-ui132';
 import { attachDesktopPanelPin } from './panel-pin.js?v=20261028-ui132';
-import { createRemoteExecTools } from './remote-exec-tools.js?v=20261224-ui41';
-import { createTerminalShortcutSettings } from './terminal-shortcut-settings.js?v=20261224-ui41';
-import { encodeShortcutKeys } from './terminal-shortcuts.js?v=20261224-ui41';
-import { createRemoteToolDispatcher } from './remote-exec-tool-dispatch.js?v=20261224-ui41';
-import { createBatchExecutionBridge } from './ai-batch-execution-bridge.js?v=20261224-ui41';
+import { createRemoteExecTools } from './remote-exec-tools.js?v=20261225-ui42';
+import { createTerminalShortcutSettings } from './terminal-shortcut-settings.js?v=20261225-ui42';
+import { encodeShortcutKeys } from './terminal-shortcuts.js?v=20261225-ui42';
+import { createRemoteToolDispatcher } from './remote-exec-tool-dispatch.js?v=20261225-ui42';
+import { createBatchExecutionBridge } from './ai-batch-execution-bridge.js?v=20261225-ui42';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -675,7 +675,7 @@ function ensureToastMotion() {
                 }
             }
         } catch { /* TDZ */ }
-        const mod = await import('./vendor/zephyr-motion/index.js?v=20261224-ui41');
+        const mod = await import('./vendor/zephyr-motion/index.js?v=20261225-ui42');
         const Motion = mod?.Motion || window.Motion;
         if (!Motion?.toastPush) throw new Error('Motion.toastPush unavailable');
         try { await Motion.init({ capacity: 256 }); } catch {}
@@ -6601,12 +6601,12 @@ function createTerminalWindowElement(session) {
         frame.dataset.frame = session.id;
         const frameTheme = getPreferredTheme();
         frame.src = session.page === 'rdp'
-            ? `/rdp.html?embed=1&v=20261224-ui41&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
+            ? `/rdp.html?embed=1&v=20261225-ui42&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
             : session.page === 'novnc'
-                ? `/novnc.html?embed=1&v=20261224-ui41&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
+                ? `/novnc.html?embed=1&v=20261225-ui42&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
                 : session.page === 'telnet-terminal'
-                    ? `/telnet-terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261224-ui41`
-                    : `/terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261224-ui41`;
+                    ? `/telnet-terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261225-ui42`
+                    : `/terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261225-ui42`;
         frame.allow = 'fullscreen; virtual-keyboard; clipboard-read; clipboard-write';
         frame.addEventListener('load', () => {
             try {
@@ -15419,6 +15419,8 @@ let remoteZoomedTabId = null;
 let remoteBroadcastInputActive = false;
 let remoteWorkspaceBound = false;
 let remoteWorkspaceResizeObserver = null;
+let remoteFocusAlignCleanup = null;
+let remoteFocusManualScrollUntil = 0;
 let remoteExecSessionGeneration = 0;
 
 function getRemoteMotionEngine() {
@@ -15498,6 +15500,212 @@ function revealRemoteWindow(workspace, win) {
     const bottom = top + win.offsetHeight;
     if (top < workspace.scrollTop) workspace.scrollTop = Math.max(0, top - REMOTE_PANE_GAP);
     else if (bottom > workspace.scrollTop + workspace.clientHeight) workspace.scrollTop = bottom - workspace.clientHeight + REMOTE_PANE_GAP;
+}
+
+// Focus alignment for the batch stage. Only an explicit stage-tab gesture
+// calls focusServerTerminal(); checkboxes, reconnects, terminal status frames
+// and log output keep their existing rendering path without stealing scroll.
+function resolveRemoteSessionForServer(serverId) {
+    const key = String(serverId || '');
+    if (!key) return null;
+    if (remoteExecSessions.has(key)) return remoteExecSessions.get(key);
+    const byConnection = [...remoteExecSessions.values()].find((s) => String(s.connectionId) === key);
+    return byConnection || null;
+}
+
+function findRemoteWorkspaceScroller(workspace) {
+    if (!workspace) return null;
+    // Always prefer the inner terminal list (#remoteWorkspace). An ancestor
+    // scroller may also have overflow content, but scrolling it would push the
+    // top stage-tab bar out of view.
+    if (workspace.clientHeight > 0 || workspace.isConnected) return workspace;
+    let node = workspace.parentElement;
+    while (node && node !== document.body) {
+        const overflowY = window.getComputedStyle(node).overflowY;
+        if ((overflowY === 'auto' || overflowY === 'scroll') && node.scrollHeight > node.clientHeight + 1) return node;
+        node = node.parentElement;
+    }
+    return workspace;
+}
+
+function alignRemoteElementInScroller(container, element, behavior = 'smooth') {
+    if (!container || !element) return;
+    const cRect = container.getBoundingClientRect();
+    const eRect = element.getBoundingClientRect();
+    if (!cRect.width || !cRect.height || !eRect.height) return;
+    const style = window.getComputedStyle(element);
+    const marginTop = parseFloat(style.scrollMarginTop) || 0;
+    const marginBottom = parseFloat(style.scrollMarginBottom) || 0;
+    const padTop = marginTop || REMOTE_PANE_GAP;
+    const padBottom = marginBottom || REMOTE_PANE_GAP;
+    const visibleTop = cRect.top + padTop;
+    const visibleBottom = cRect.bottom - padBottom;
+    let delta = 0;
+    if (eRect.top < visibleTop || eRect.bottom > visibleBottom) {
+        // Tall card in a narrow single-column grid: keep its header at the top.
+        delta = eRect.height >= (visibleBottom - visibleTop)
+            ? eRect.top - visibleTop
+            : (eRect.top + eRect.bottom - visibleTop - visibleBottom) / 2;
+    }
+    if (Math.abs(delta) > 1) {
+        const top = Math.max(0, Math.min(container.scrollHeight - container.clientHeight, container.scrollTop + delta));
+        container.scrollTo({ top, behavior });
+    }
+}
+
+function alignRemoteStageTabInBar(tabsEl, button, behavior = 'smooth') {
+    if (!tabsEl || !button) return;
+    const cRect = tabsEl.getBoundingClientRect();
+    const bRect = button.getBoundingClientRect();
+    if (!cRect.width || !bRect.width) return;
+    const pad = 8;
+    let delta = 0;
+    if (bRect.left < cRect.left + pad) delta = bRect.left - cRect.left - pad;
+    else if (bRect.right > cRect.right - pad) delta = bRect.right - cRect.right + pad;
+    if (Math.abs(delta) > 1) {
+        const left = Math.max(0, Math.min(tabsEl.scrollWidth - tabsEl.clientWidth, tabsEl.scrollLeft + delta));
+        tabsEl.scrollTo({ left, behavior });
+    }
+}
+
+function estimateUnmountedRemoteOffset(container, index) {
+    const style = window.getComputedStyle(container);
+    const gap = parseFloat(style.rowGap || style.gap) || REMOTE_PANE_GAP;
+    const cols = Math.max(1, Math.round((container.clientWidth + gap) / (REMOTE_PANE_MIN_W + gap)));
+    const rowH = parseFloat(style.gridAutoRows) || REMOTE_PANE_MIN_H;
+    return Math.floor(index / cols) * (rowH + gap);
+}
+
+function focusServerTerminal(serverId) {
+    const id = String(serverId || '');
+    if (!id) return false;
+    const tabsEl = document.getElementById('remoteStageTabs');
+    const workspace = document.getElementById('remoteWorkspace');
+    if (!tabsEl || !workspace) return false;
+
+    // Cancel only our own previous tab-initiated alignment window.
+    remoteFocusAlignCleanup?.();
+    remoteFocusManualScrollUntil = 0;
+    const generation = Symbol('remote-tab-focus');
+    focusServerTerminal._generation = generation;
+    const manualEvents = ['wheel', 'touchstart', 'pointerdown'];
+    const onManualIntent = (event) => {
+        if (tabsEl.contains(event.target)) return;
+        remoteFocusManualScrollUntil = performance.now() + 1200;
+    };
+    let cancelled = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    let ro = null;
+    let mo = null;
+    let debounceTimer = 0;
+    let expiryTimer = 0;
+    const isUserScrolling = () => cancelled || remoteFocusManualScrollUntil > performance.now();
+    let manualListenerTimer = 0;
+    const cleanup = () => {
+        if (cancelled) return;
+        cancelled = true;
+        window.cancelAnimationFrame(raf1);
+        window.cancelAnimationFrame(raf2);
+        window.clearTimeout(manualListenerTimer);
+        window.clearTimeout(debounceTimer);
+        window.clearTimeout(expiryTimer);
+        ro?.disconnect();
+        mo?.disconnect();
+        for (const type of manualEvents) {
+            window.removeEventListener(type, onManualIntent, true);
+        }
+        for (const type of ['wheel', 'touchstart']) {
+            workspace.removeEventListener(type, onContainerScroll, { passive: true });
+            tabsEl.removeEventListener(type, onContainerScroll, { passive: true });
+        }
+        if (remoteFocusAlignCleanup === cleanup) remoteFocusAlignCleanup = null;
+    };
+    function onContainerScroll(event) {
+        if (event.type === 'wheel' || event.type === 'touchstart') onManualIntent(event);
+    }
+    remoteFocusAlignCleanup = cleanup;
+    // Listeners are attached after the click task so the initiating click
+    // cannot cancel its own next-frame alignment.
+    manualListenerTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        for (const type of manualEvents) window.addEventListener(type, onManualIntent, { passive: true, capture: true });
+    }, 0);
+    for (const type of ['wheel', 'touchstart']) {
+        workspace.addEventListener(type, onContainerScroll, { passive: true });
+        tabsEl.addEventListener(type, onContainerScroll, { passive: true });
+    }
+
+    const align = (behavior = 'smooth') => {
+        if (focusServerTerminal._generation !== generation || isUserScrolling()) return false;
+        const session = resolveRemoteSessionForServer(id);
+        if (!session) { cleanup(); return false; }
+
+        // Horizontal tab-bar alignment (never clipped at either edge).
+        const tabButton = [...tabsEl.querySelectorAll('.remote-stage-tab[data-remote-tab]')]
+            .find((node) => node.dataset.remoteTab === session.id) || null;
+        alignRemoteStageTabInBar(tabsEl, tabButton, behavior);
+
+        // Vertical stage alignment. A zoomed or non-zoom layout may scroll in
+        // #remoteWorkspace itself or in an outer scrolling stage container.
+        let card = session.element?.isConnected ? session.element : null;
+        if (!card) {
+            const index = [...remoteExecSessions.keys()].indexOf(session.id);
+            if (index >= 0) {
+                // Lazy / virtual mount fallback: jump near estimated row offset
+                // first so off-screen mounting can materialize the card.
+                const scroller = findRemoteWorkspaceScroller(workspace);
+                scroller.scrollTo({ top: estimateUnmountedRemoteOffset(scroller, index), behavior: 'auto' });
+            }
+            if (behavior === 'auto') return false;
+            return true;
+        }
+        if (card.classList.contains('is-zoom-hidden')) return true;
+        if (remoteZoomedTabId && remoteZoomedTabId !== session.id) return true;
+        const container = findRemoteWorkspaceScroller(workspace);
+        alignRemoteElementInScroller(container, card, behavior);
+        return true;
+    };
+
+    // Align on the next frame after activeId/render settles, plus a short
+    // ResizeObserver window for multi-column -> single-column reflow.
+    raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+            align('smooth');
+            if (typeof ResizeObserver !== 'undefined') {
+                ro = new ResizeObserver(() => {
+                    window.clearTimeout(debounceTimer);
+                    debounceTimer = window.setTimeout(() => align('smooth'), 40);
+                });
+                ro.observe(workspace);
+            }
+            if (typeof MutationObserver !== 'undefined') {
+                // Lazy/virtual mounting may insert the card without resizing
+                // the stage; align once when the matching card appears.
+                mo = new MutationObserver(() => {
+                    const session = resolveRemoteSessionForServer(id);
+                    if (session?.element?.isConnected && !isUserScrolling()) align('smooth');
+                });
+                mo.observe(workspace, { childList: true, subtree: true });
+            }
+            expiryTimer = window.setTimeout(() => {
+                const keepIntent = !isUserScrolling();
+                cleanup();
+                if (keepIntent) {
+                    align('auto');
+                    alignTabOnly();
+                }
+            }, 650);
+        });
+    });
+    function alignTabOnly() {
+        const session = resolveRemoteSessionForServer(id);
+        if (!session || focusServerTerminal._generation !== generation) return;
+        const tabButton = [...tabsEl.querySelectorAll('.remote-stage-tab[data-remote-tab]')]
+            .find((node) => node.dataset.remoteTab === session.id) || null;
+        alignRemoteStageTabInBar(tabsEl, tabButton, 'auto');
+    }
+    return true;
 }
 function animateRemoteWindowLayoutFrom(prevRects, { enteringEls = [], preset = { response: 0.42, damping: 0.98 } } = {}) {
     const Motion = getRemoteMotionEngine();
@@ -15833,7 +16041,7 @@ function createRemoteExecWindowElement(session) {
     frame.dataset.frame = session.id;
     frame.title = remoteExecLabel(session);
     frame.allow = 'fullscreen; virtual-keyboard; clipboard-read; clipboard-write';
-    frame.src = `/terminal.html?embed=1&lite=1&tabId=${encodeURIComponent(session.id)}&sessionId=${encodeURIComponent(session.sessionId)}&v=20261224-ui41`;
+    frame.src = `/terminal.html?embed=1&lite=1&tabId=${encodeURIComponent(session.id)}&sessionId=${encodeURIComponent(session.sessionId)}&v=20261225-ui42`;
     frame.addEventListener('load', () => initializeRemoteExecFrame(session));
     session.frame = frame;
     session.element = article;
@@ -16479,8 +16687,12 @@ function bindRemoteWorkspaceEvents() {
     });
     const tabs = document.getElementById('remoteStageTabs');
     tabs?.addEventListener('click', (event) => {
-        const button = event.target.closest?.('[data-remote-tab]');
-        if (button) activateRemoteExecWindow(button.dataset.remoteTab);
+        const button = event.target.closest?.('.remote-stage-tab[data-remote-tab]');
+        if (button) {
+            activateRemoteExecWindow(button.dataset.remoteTab);
+            const session = remoteExecSessions.get(String(button.dataset.remoteTab));
+            focusServerTerminal(session ? session.connectionId : button.dataset.remoteTab);
+        }
     });
     tabs?.addEventListener('dblclick', (event) => {
         const button = event.target.closest?.('[data-remote-tab]');
@@ -16495,6 +16707,8 @@ function bindRemoteWorkspaceEvents() {
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? ids.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + ids.length) % ids.length;
         activateRemoteExecWindow(ids[next], { focusTerminal: false });
         [...tabs.children].find((node) => node.dataset.remoteTab === ids[next])?.focus();
+        const session = remoteExecSessions.get(String(ids[next]));
+        focusServerTerminal(session ? session.connectionId : ids[next]);
     });
     document.addEventListener('keydown', (event) => {
         if (currentAppView !== 'remote' && !document.getElementById('view-remote')?.classList.contains('active')) return;
@@ -17810,7 +18024,7 @@ const sshKeyMotion = {
     _pressBound: false,
     _ensure() {
         if (this.engine || this.failed) return Promise.resolve(this.engine);
-        return import('./vendor/zephyr-motion/index.js?v=20261224-ui41')
+        return import('./vendor/zephyr-motion/index.js?v=20261225-ui42')
             .then(async (mod) => {
                 const Motion = mod?.Motion || window.Motion;
                 if (!Motion) throw new Error('Motion missing from zephyr-motion module');
