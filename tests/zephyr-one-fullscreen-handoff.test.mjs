@@ -166,3 +166,43 @@ test('entire Electron main process creates exactly ONE BrowserWindow; window-all
   assert.match(mainSource, /app\.on\('window-all-closed', \(\) => \{\s*app\.quit\(\);\s*\}\)/);
   assert.doesNotMatch(mainSource, /shellPrefsMigrationPromise|migratingShellPrefs/);
 });
+
+test('createMainWindow() actually executes end-to-end without ReferenceError (catches missing helper definitions)', () => {
+  const fns = [
+    'iconsDir', 'windowIconPath', 'preloadPath', 'windowBackgroundColor',
+    'syncWindowBackground', 'createMainWindow',
+  ];
+  const listeners = {};
+  const fakeWin = {
+    webContents: {
+      once: () => {}, on: () => {}, send: () => {},
+      setWindowOpenHandler: () => {},
+    },
+    on: (ev, fn) => { listeners[ev] = fn; },
+    isDestroyed: () => false,
+    show: () => {},
+  };
+  const ctx = {
+    app: { isPackaged: false, quit: () => {}, getPath: () => '/userdata' },
+    BrowserWindow: function MockBrowserWindow(opts) { fakeWin.opts = opts; return fakeWin; },
+    process: { platform: 'win32', env: {} },
+    path, here: '/app/electron', oneRoot: '/app',
+    currentBaseUrl: () => '',
+    readLaunchAppearance: () => ({ theme: 'dark' }),
+    wireWindowChrome: () => {},
+    appendRuntimeLog: () => {},
+    productEntered: false,
+    console,
+  };
+  // Also mock shell.openExternal referenced by setWindowOpenHandler closure
+  ctx.shell = { openExternal: () => Promise.resolve() };
+  vm.createContext(ctx);
+  vm.runInContext(fns.map((n) => extractFunction(mainSource, n)).join('\n\n') + '\nthis.createMainWindow = createMainWindow;', ctx);
+  const w = ctx.createMainWindow();
+  assert.equal(w, fakeWin, 'createMainWindow must construct and return BrowserWindow');
+  assert.ok(fakeWin.opts.icon.includes('icon.ico'), 'icon path resolved via windowIconPath()');
+  assert.ok(fakeWin.opts.webPreferences.preload.endsWith('preload.cjs'), 'preload resolved via preloadPath()');
+  assert.equal(fakeWin.opts.backgroundColor, '#101114', 'background via windowBackgroundColor()');
+  assert.equal(fakeWin.opts.webPreferences.sandbox, true);
+  assert.equal(fakeWin.opts.webPreferences.partition, 'persist:zephyr-one');
+});
