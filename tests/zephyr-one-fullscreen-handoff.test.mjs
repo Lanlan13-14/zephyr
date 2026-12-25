@@ -159,8 +159,8 @@ test('legacy localStorage unlock preference is migrated once into userData JSON 
     extractFunction(mainSource, 'shellPrefsPath'),
     extractFunction(mainSource, 'readShellPreferences'),
     extractFunction(mainSource, 'writeShellPreferences'),
-    extractFunction(mainSource, 'migrateLegacyShellPreferences'),
-  ].join('\n\n') + '\nthis.runMigrate = migrateLegacyShellPreferences; this.readPrefs = readShellPreferences;', ctx);
+    extractFunction(mainSource, 'doMigrateLegacyShellPreferences'),
+  ].join('\n\n') + '\nthis.runMigrate = doMigrateLegacyShellPreferences; this.readPrefs = readShellPreferences;', ctx);
 
   return ctx.runMigrate('/userdata').then(() => {
     assert.equal(ctx.capturedWinOpts.show, false, 'migration window stays invisible');
@@ -178,4 +178,13 @@ test('renderer persists requireUnlock through shell preference IPC and loads the
   const loadAt = renderer.indexOf('await loadShellPreferences();');
   const startAt = renderer.lastIndexOf('await startAndEnter();');
   assert.ok(loadAt >= 0 && startAt > loadAt, 'preferences must be loaded before checking requireUnlock');
+});
+
+test('startup never blocks mainWindow creation on migration, and migration window close cannot trigger app.quit()', () => {
+  const bootStart = mainSource.indexOf('app.whenReady().then(async () => {');
+  const bootBody = mainSource.slice(bootStart);
+  const createAt = bootBody.indexOf('mainWindow = createMainWindow();');
+  const migAt = bootBody.indexOf('migrateLegacyShellPreferences(app.getPath');
+  assert.ok(createAt >= 0 && migAt > createAt, 'mainWindow must be created before any temporary migration window');
+  assert.match(mainSource, /app\.on\('window-all-closed', \(\) => \{\s*if \(migratingShellPrefs \|\| shellPrefsMigrationPromise\) return;\s*app\.quit\(\);/);
 });
