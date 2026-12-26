@@ -144,5 +144,5 @@ test('user shortcut labels, snippet names, groups and commands bypass translatio
 });
 
 test('catalog fetches use the current dictionary version', () => {
-    assert.ok(read('public/i18n/runtime.js').includes("url.searchParams.set('v', '20261225-ui42');"));
+    assert.ok(read('public/i18n/runtime.js').includes("url.searchParams.set('v', '20261226-ui43');"));
 });

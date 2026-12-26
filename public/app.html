@@ -6,21 +6,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Zephyr</title>
     <link rel="icon" type="image/svg+xml" href="/zephyr-mark.svg">
-    <link rel="modulepreload" href="vendor/zephyr-motion/index.js?v=20261225-ui42">
-    <link rel="modulepreload" href="i18n/runtime.js?v=20261225-ui42">
-    <link rel="modulepreload" href="app.js?v=20261225-ui42">
+    <link rel="modulepreload" href="vendor/zephyr-motion/index.js?v=20261226-ui43">
+    <link rel="modulepreload" href="i18n/runtime.js?v=20261226-ui43">
+    <link rel="modulepreload" href="app.js?v=20261226-ui43">
     <link rel="modulepreload" href="floating-panel.js?v=20260731-panel-drag-physics4">
     <link rel="stylesheet" href="native-ui.css?v=20261026-native1">
-    <link rel="stylesheet" href="style.css?v=20261225-ui42">
-    <link rel="stylesheet" href="zephyr-terminal-spec.css?v=20261225-ui42">
-    <link rel="stylesheet" href="remote-exec-tools.css?v=20261225-ui42">
-    <link rel="stylesheet" href="terminal-shortcut-settings.css?v=20261225-ui42">
-    <script src="liquid-glass-renderer.js?v=20261225-ui42" defer></script>
-    <script src="liquid-glass-tab-layout.js?v=20261225-ui42" defer></script>
-    <script src="liquid-glass-nav.js?v=20261225-ui42" defer></script>
-    <script src="liquid-glass-slider.js?v=20261225-ui42" defer></script>
+    <link rel="stylesheet" href="style.css?v=20261226-ui43">
+    <link rel="stylesheet" href="zephyr-terminal-spec.css?v=20261226-ui43">
+    <link rel="stylesheet" href="remote-exec-tools.css?v=20261226-ui43">
+    <link rel="stylesheet" href="terminal-shortcut-settings.css?v=20261226-ui43">
+    <script src="liquid-glass-renderer.js?v=20261226-ui43" defer></script>
+    <script src="liquid-glass-tab-layout.js?v=20261226-ui43" defer></script>
+    <script src="liquid-glass-nav.js?v=20261226-ui43" defer></script>
+    <script src="liquid-glass-slider.js?v=20261226-ui43" defer></script>
     <link rel="stylesheet" href="panel-pin.css?v=20260830-desktop-panel-pin8">
-    <script src="native-ui.js?v=20261026-native1" defer></script>
+    <script src="native-ui.js?v=20261026-native2" defer></script>
     <script src="native-select.js?v=20261026-native1" defer></script>
 </head>
 <body class="app-body">
@@ -1628,6 +1628,16 @@
                     <label class="connection-share-option" for="connEphemeral">
                         <span class="connection-share-copy"><strong data-i18n="临时连接">临时连接</strong><small data-i18n="不保存到主机库，直接用当前参数连接一次">不保存到主机库，直接用当前参数连接一次</small></span>
                         <span class="connection-share-switch"><input type="checkbox" id="connEphemeral"><span aria-hidden="true"></span></span>
+
+                    </label>
+                </div>
+            </div>
+            <div class="form-group connection-share-group" id="connectionHostKeyGroup">
+                <label data-i18n="安全选项">安全选项</label>
+                <div class="connection-share-options">
+                    <label class="connection-share-option" for="connSkipHostKey">
+                        <span class="connection-share-copy"><strong data-i18n="跳过 SSH 主机指纹验证（仅本次）">跳过 SSH 主机指纹验证（仅本次）</strong><small data-i18n="服务器重装后指纹变了连不上时勾选，只对接下来的一次连接生效，不修改保存的配置">服务器重装后指纹变了连不上时勾选，只对接下来的一次连接生效，不修改保存的配置</small></span>
+                        <span class="connection-share-switch"><input type="checkbox" id="connSkipHostKey"><span aria-hidden="true"></span></span>
                     </label>
                 </div>
             </div>
@@ -1713,6 +1723,7 @@
                 <button type="button" class="btn" id="testConnectionBtn" data-i18n="测试连接">测试连接</button>
                 <span class="connection-test-latency" id="connectionTestLatency" aria-live="polite"></span>
                 <button type="button" class="btn connection-action-normal" id="cancelModalBtn" data-i18n="取消">取消</button>
+                <button type="button" class="btn connection-action-normal" id="connectOnceBtn" title="不保存当前修改，直接连接一次">直接连接一次</button>
                 <button class="btn btn-primary connection-action-normal" type="submit" id="saveConnectionBtn" data-i18n="保存">保存</button>
                 <button type="button" class="btn btn-primary connection-action-transient force-hidden" id="connectTransientBtn" data-i18n="连接">连接</button>
             </div>
@@ -1808,9 +1819,9 @@
     </div>
 
     <div class="toast-container" id="toastHost" aria-live="polite"></div>
-<script src="preview-mock.js?v=20261225-ui42" type="module"></script>
+<script src="preview-mock.js?v=20261226-ui43" type="module"></script>
     <script src="ai-thinking-policy.js?v=20260730-thinking-policy1"></script>
-<script src="app.js?v=20261225-ui42" type="module"></script>
+<script src="app.js?v=20261226-ui43" type="module"></script>
     <script>
         // Paint last shell immediately (before module load) to avoid dashboard flash.
         try {

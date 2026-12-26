@@ -46,15 +46,24 @@
 
     /* The shared catalogue in public/ does not know these desktop-only texts. */
     const ENGLISH = {
-        端口转发: 'Port Forwarding', 本地: 'Local', 目标: 'Target', 端口: 'Port', 备注: 'Note', 可选: 'Optional',
-        立即启用: 'Enable now', 启用: 'Enable', 添加: 'Add', 删除: 'Delete', 刷新: 'Refresh', 读取: 'Read',
-        已停止: 'Stopped', 正在启动: 'Starting', 监听中: 'Listening', 正在停止: 'Stopping', 启动失败: 'Failed to start',
+        端口转发: 'Port Forwarding', 备注: 'Note (optional)', 可选: 'Optional',
+        '本机转服务器 (-L)': 'Local to Server (-L)', '服务器转本机 (-R)': 'Server to Local (-R)',
+        本机监听IP: 'Local bind IP', 本机监听端口: 'Local port', 服务器上的目标地址: 'Target address on server', 服务器上的目标端口: 'Target port on server',
+        服务器监听IP: 'Server bind IP', 服务器监听端口: 'Server port', 你电脑上的服务地址: 'Service address on your PC', 你电脑上的服务端口: 'Service port on your PC',
+        '把本机端口映射到服务器内网服务：你在本机浏览器访问 localhost:端口，就等于访问服务器那边的目标地址。': 'Map a local port to a service reachable by the server: visiting localhost:port on this computer reaches that target from the server.',
+        '让服务器监听一个端口，把流量送回你电脑上的服务：别人访问服务器上的这个端口，就等于在访问你本机的服务。': 'Let the server listen on a port and forward traffic back to your PC: visitors to this port on the server reach the service on your computer.',
+        '（服务器端地址在服务器上解析；比如要访问服务器自己跑的数据库，填 127.0.0.1。）': 'Address is resolved on the server; use 127.0.0.1 for a service running on the server itself.',
+        '（地址在你电脑上解析；比如要把本机跑的服务暴露给服务器访问，填 127.0.0.1。）': 'Address is resolved on this computer; use 127.0.0.1 for a service running on this PC.',
+        添加规则: 'Add rule', 启用: 'Enable', 删除: 'Delete', 刷新: 'Refresh', 读取: 'Read', 立即启用: 'Turn on right away',
+        已停止: 'Stopped', 正在启动: 'Starting', 正在监听: 'Listening', 正在停止: 'Stopping', 启动失败: 'Failed to start',
         个连接: 'active', 端口转发操作失败: 'Port forwarding request failed',
-        还没有转发规则: 'No forwarding rules yet',
-        '例如把本机 127.0.0.1:8080 转发到服务器上的 127.0.0.1:80': 'For example, forward 127.0.0.1:8080 on this computer to 127.0.0.1:80 on the server',
-        '关闭此面板或断开 SSH 会停止全部转发并释放端口；规则会保留，可再次启用。': 'Closing this panel or the SSH session stops every forward and frees its port. Rules are kept and can be enabled again.',
-        'SSH 会话未连接，转发已停止。重新连接后可再次启用。': 'The SSH session is not connected and forwarding has stopped. Reconnect to enable rules again.',
-        服务器监听端口: 'Listening on server', 填入转发规则: 'Fill in a rule for', 没有读到监听端口: 'No listening ports found', '正在读取…': 'Reading…',
+        还没有转发规则: 'No port forwarding rules yet',
+        '比如你想在本地浏览器打开服务器内网的网页：选「本机转服务器」，本机端口填 8080，目标填服务器上的 127.0.0.1:80，添加后在本机浏览器打开 http://localhost:8080 就行。': 'To open a server-internal web page locally: choose Local to Server, set local port 8080 and target 127.0.0.1:80 on the server, add it, then open http://localhost:8080 in your browser.',
+        '比如你想让服务器能访问你本机的服务：选「服务器转本机」，服务器端口填 18080，本机服务填 127.0.0.1:3000，添加后在服务器上访问 127.0.0.1:18080 就会打开你本机的 3000 端口。': 'To let the server reach a service on your PC: choose Server to Local, server port 18080 and local service 127.0.0.1:3000, add it, then visiting 127.0.0.1:18080 on the server reaches your local port 3000.',
+        '关闭这个面板或断开当前 SSH 连接会停止全部转发并释放端口；规则会保留，下次点开关就能重新打开。': 'Closing this panel or disconnecting SSH stops all forwards and frees the ports; rules are kept so you can turn them on again.',
+        'SSH 会话未连接，转发已停止。重新连接后可再次启用。': 'SSH is disconnected so forwarding is stopped. Reconnect to enable rules again.',
+        服务器上正在监听的端口: 'Ports listening on the server', 填入转发规则: 'Use this port for a local-to-server rule', 没有读到监听端口: 'No listening ports found', '正在读取…': 'Reading…',
+        本机到服务器: 'Local → Server', 服务器到本机: 'Server → Local',
     };
     const english = !document.documentElement.lang.startsWith('zh');
     const t = (text) => (english && ENGLISH[text]) || window.__zephyrT?.(text) || text;
@@ -69,7 +78,15 @@
     style.textContent = `
 #portForwardPanel .port-forward-body { overflow-y: auto !important; }
 #portForwardPanel .pf-list { flex: 1 0 auto !important; overflow: visible !important; }
-#portForwardPanel .opf-form { flex-flow: row wrap; align-items: center; gap: 8px; }
+#portForwardPanel .opf-mode-bar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 2px; }
+#portForwardPanel .opf-mode-btn { appearance: none; border: 1px solid var(--z-outline-soft, rgba(128,128,128,.22)); background: transparent; color: var(--text, inherit); border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+#portForwardPanel .opf-mode-btn.active { border-color: var(--accent, #0A84FF); background: color-mix(in srgb, var(--accent, #0A84FF) 14%, transparent); color: var(--accent, #0A84FF); }
+#portForwardPanel .opf-mode-desc { grid-column: 1 / -1; font-size: 12px; line-height: 1.55; color: var(--text-secondary, inherit); opacity: .9; background: color-mix(in srgb, var(--accent, #0A84FF) 7%, transparent); border-radius: 8px; padding: 7px 10px; }
+#portForwardPanel .opf-field-lbl { font-size: 11.5px; }
+#portForwardPanel .opf-form { display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,.8fr) 18px minmax(0,1.2fr) minmax(0,.8fr); align-items: end; gap: 8px; }
+@media (max-width: 720px) { #portForwardPanel .opf-form { grid-template-columns: minmax(0,1fr) minmax(0,1fr); } #portForwardPanel .pf-arrow { display: none; } }
+#portForwardPanel .opf-form .pf-field { flex: initial !important; }
+#portForwardPanel .opf-field-target-host { grid-column: auto; }
 #portForwardPanel .opf-form .pf-field { flex: 1 1 112px; }
 #portForwardPanel .opf-form .opf-port { flex: 0 1 92px; }
 /* The surrounding field shows the focus, so the input does not repeat it. */
@@ -148,14 +165,21 @@ body.ip-protection-on .opf-host { filter: blur(5px); }
 </div>
 <div class="port-forward-body">
   <form class="pf-top-card opf-form" novalidate>
-    ${field('listenHost', '本地', 'value="127.0.0.1"')}
-    ${field('listenPort', '端口', 'inputmode="numeric" maxlength="5" placeholder="8080"', 'opf-port')}
-    <span class="pf-arrow" aria-hidden="true">→</span>
-    ${field('targetHost', '目标', 'value="127.0.0.1"')}
-    ${field('targetPort', '端口', 'inputmode="numeric" maxlength="5" placeholder="80"', 'opf-port')}
-    ${field('note', '备注', `maxlength="80" placeholder="${t('可选')}"`)}
-    <label class="opf-enable"><input type="checkbox" role="switch" class="opf-switch" name="enabled" checked>${t('立即启用')}</label>
-    <button type="submit" class="tool-btn pf-add-btn">${t('添加')}</button>
+    <div class="opf-mode-bar" role="tablist" aria-label="${t('端口转发')}">
+      <button type="button" class="opf-mode-btn active" data-pf-dir="L" role="tab" aria-selected="true">${t('本机转服务器 (-L)')}</button>
+      <button type="button" class="opf-mode-btn" data-pf-dir="R" role="tab" aria-selected="false">${t('服务器转本机 (-R)')}</button>
+    </div>
+    <div class="opf-mode-desc"></div>
+    ${field('listenHost', '本机监听IP', 'value="127.0.0.1"')}
+    ${field('listenPort', '本机监听端口', 'inputmode="numeric" maxlength="5" placeholder="8080"', 'opf-port opf-listen-port')}
+    <span class="pf-arrow" aria-hidden="true" style="justify-self:center;padding-bottom:9px">→</span>
+    ${field('targetHost', '服务器上的目标地址', 'value="127.0.0.1"', 'opf-field-target-host')}
+    ${field('targetPort', '服务器上的目标端口', 'inputmode="numeric" maxlength="5" placeholder="80"', 'opf-port opf-target-port')}
+    <div style="grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px">
+      <div style="flex:1 1 200px;margin:0">${field('note', '备注', `maxlength="80" placeholder="${t('可选')}"`).replace('pf-field ', 'pf-field ')}</div>
+      <label class="opf-enable"><input type="checkbox" role="switch" class="opf-switch" name="enabled" checked>${t('立即启用')}</label>
+      <button type="submit" class="tool-btn pf-add-btn" style="width:auto;padding:0 16px">${t('添加规则')}</button>
+    </div>
     <div class="opf-error" role="alert"></div>
   </form>
   <div class="opf-ports"></div>
@@ -193,7 +217,8 @@ body.ip-protection-on .opf-host { filter: blur(5px); }
 
     let rules = [];
     const rows = new Map();
-    const STATE_TEXT = { stopped: '已停止', starting: '正在启动', active: '监听中', stopping: '正在停止', error: '启动失败' };
+    const STATE_TEXT = { stopped: '已停止', starting: '正在启动', active: '正在监听', stopping: '正在停止', error: '启动失败' };
+    let currentMode = 'L';
     const hostPort = (host, port) => (host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`);
 
     function formatBytes(bytes) {
@@ -205,6 +230,7 @@ body.ip-protection-on .opf-host { filter: blur(5px); }
     }
 
     function createRow(rule) {
+        const mode = rule.mode === 'R' ? 'R' : 'L';
         const row = document.createElement('div');
         row.className = 'opf-row';
         row.innerHTML = `<span class="opf-dot"></span>
@@ -213,12 +239,16 @@ body.ip-protection-on .opf-host { filter: blur(5px); }
 <input type="checkbox" role="switch" class="opf-switch">
 <button type="button" class="opf-delete" title="${t('删除')}" aria-label="${t('删除')}">${icon(ICON_TRASH, 14)}</button>`;
         const listen = hostPort(rule.listenHost, rule.listenPort);
+        const target = hostPort(rule.targetHost, rule.targetPort);
+        // For -R the listening end is on the server, target is on this PC; keep labels clear.
         row.querySelector('.opf-listen').textContent = listen;
-        row.querySelector('.opf-host').textContent = hostPort(rule.targetHost, rule.targetPort);
+        row.querySelector('.opf-host').textContent = target;
+        row.dataset.pfMode = mode;
         const toggle = row.querySelector('.opf-switch');
         toggle.setAttribute('aria-label', `${t('启用')} ${listen}`);
         toggle.addEventListener('change', () => act(row, `/${rule.id}/${toggle.checked ? 'start' : 'stop'}`));
         row.querySelector('.opf-delete').addEventListener('click', () => act(row, `/${rule.id}/delete`));
+        row._dirText = mode === 'R' ? t('服务器到本机') : t('本机到服务器');
         return row;
     }
 
@@ -239,7 +269,7 @@ body.ip-protection-on .opf-host { filter: blur(5px); }
         }
         list.querySelector('.pf-empty-card')?.remove();
         if (!rules.length) {
-            list.innerHTML = `<div class="pf-empty-card"><strong>${t('还没有转发规则')}</strong><span>${t('例如把本机 127.0.0.1:8080 转发到服务器上的 127.0.0.1:80')}</span></div>`;
+            list.innerHTML = `<div class="pf-empty-card"><strong>${t('还没有转发规则')}</strong><span>${t('比如你想在本地浏览器打开服务器内网的网页：选「本机转服务器」，本机端口填 8080，目标填服务器上的 127.0.0.1:80，添加后在本机浏览器打开 http://localhost:8080 就行。')}</span></div>`;
         }
         for (const rule of rules) {
             let row = rows.get(rule.id);
@@ -251,7 +281,7 @@ body.ip-protection-on .opf-host { filter: blur(5px); }
             row.dataset.state = rule.state;
             const problem = rule.state === 'error' ? rule.reason : (rule.state === 'active' ? rule.lastConnectionError : '');
             const detail = row.querySelector('.opf-detail');
-            detail.textContent = [rule.note, t(STATE_TEXT[rule.state]), problem || rule.reason].filter(Boolean).join(' · ');
+            detail.textContent = [row._dirText || (rule.mode === 'R' ? t('服务器到本机') : t('本机到服务器')), rule.note, t(STATE_TEXT[rule.state]), problem || rule.reason].filter(Boolean).join(' · ');
             detail.classList.toggle('opf-problem', !!problem);
             row.querySelector('.opf-connections').textContent = `${rule.activeConnections} ${t('个连接')}`;
             row.querySelector('.opf-traffic').textContent = `↑ ${formatBytes(rule.bytesUp)}  ↓ ${formatBytes(rule.bytesDown)}`;
@@ -264,7 +294,7 @@ body.ip-protection-on .opf-host { filter: blur(5px); }
         }
         form.querySelector('.pf-add-btn').disabled = !connected;
         foot.textContent = connected
-            ? t('关闭此面板或断开 SSH 会停止全部转发并释放端口；规则会保留，可再次启用。')
+            ? t('关闭这个面板或断开当前 SSH 连接会停止全部转发并释放端口；规则会保留，下次点开关就能重新打开。')
             : t('SSH 会话未连接，转发已停止。重新连接后可再次启用。');
     }
 
@@ -288,6 +318,46 @@ body.ip-protection-on .opf-host { filter: blur(5px); }
         if (name) form.elements[name]?.focus();
     }
 
+    const MODE_UI = {
+        L: {
+            listenHost: '本机监听IP', listenPort: '本机监听端口',
+            targetHost: '服务器上的目标地址', targetPort: '服务器上的目标端口',
+            desc: '把本机端口映射到服务器内网服务：你在本机浏览器访问 localhost:端口，就等于访问服务器那边的目标地址。',
+            listenPlaceholder: '8080', targetPlaceholder: '80',
+        },
+        R: {
+            listenHost: '服务器监听IP', listenPort: '服务器监听端口',
+            targetHost: '你电脑上的服务地址', targetPort: '你电脑上的服务端口',
+            desc: '让服务器监听一个端口，把流量送回你电脑上的服务：别人访问服务器上的这个端口，就等于在访问你本机的服务。',
+            listenPlaceholder: '18080', targetPlaceholder: '8080',
+        },
+    };
+    function applyModeUi(mode) {
+        currentMode = mode === 'R' ? 'R' : 'L';
+        const ui = MODE_UI[currentMode];
+        form.querySelectorAll('.opf-mode-btn').forEach((btn) => {
+            const on = btn.dataset.pfDir === currentMode;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-selected', String(on));
+        });
+        form.querySelector('.opf-mode-desc').textContent = t(ui.desc);
+        form.querySelector('[data-field="listenHost"] .pf-field-lbl').textContent = t(ui.listenHost);
+        form.querySelector('[data-field="listenPort"] .pf-field-lbl').textContent = t(ui.listenPort);
+        form.querySelector('[data-field="targetHost"] .pf-field-lbl').textContent = t(ui.targetHost);
+        form.querySelector('[data-field="targetPort"] .pf-field-lbl').textContent = t(ui.targetPort);
+        form.elements.listenPort.placeholder = ui.listenPlaceholder;
+        form.elements.targetPort.placeholder = ui.targetPlaceholder;
+        // Swap host defaults when switching direction so server-side vs PC-side is obvious.
+        if (!form.elements.listenHost.value || form.elements.listenHost.value === '127.0.0.1' || form.elements.listenHost.value === 'localhost') {
+            form.elements.listenHost.value = '127.0.0.1';
+        }
+        showError();
+    }
+    form.querySelectorAll('.opf-mode-btn').forEach((btn) => {
+        btn.addEventListener('click', () => applyModeUi(btn.dataset.pfDir));
+    });
+    applyModeUi('L');
+
     form.addEventListener('input', () => showError());
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -298,8 +368,10 @@ body.ip-protection-on .opf-host { filter: blur(5px); }
         try {
             const values = Object.fromEntries(['listenHost', 'listenPort', 'targetHost', 'targetPort', 'note']
                 .map((name) => [name, form.elements[name].value]));
+            values.mode = currentMode;
             await call('', { ...values, enabled: form.elements.enabled.checked });
             form.reset();
+            applyModeUi(currentMode);
         } catch (error) {
             showError(error.message, error.field);
         }
@@ -318,7 +390,7 @@ body.ip-protection-on .opf-host { filter: blur(5px); }
             strip.replaceChildren();
             const title = document.createElement('span');
             title.className = 'opf-ports-title';
-            title.textContent = t('服务器监听端口');
+            title.textContent = t('服务器上正在监听的端口');
             const reload = document.createElement('button');
             reload.type = 'button';
             reload.className = 'opf-link opf-scan';
@@ -371,6 +443,7 @@ body.ip-protection-on .opf-host { filter: blur(5px); }
         form.elements.listenPort.value = String(local);
         form.elements.targetHost.value = targetHost;
         form.elements.targetPort.value = String(port);
+        applyModeUi('L');
         showError();
         form.elements.listenPort.focus();
         form.elements.listenPort.select();

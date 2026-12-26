@@ -31,17 +31,20 @@ test('local product navigation and window lifecycle fail closed', () => {
 });
 
 test('the product session is partitioned and external links fail closed', () => {
-  /* Electron official hardening: the loopback core's cookie lives on a
-   * dedicated partition (never defaultSession), and only https:// leaves
-   * via shell.openExternal. Plain http:// and the loopback origin itself
-   * are denied without launching. */
+  /* Cookie lives on the dedicated partition. Browser device permissions stay
+   * default-deny (clipboard uses main-process IPC, not browser permissions).
+   * External links open in the OS default browser via shell.openExternal for
+   * http(s), while the app's own loopback origin is never opened externally
+   * (avoids the cookie-less redirect loop) and non-http(s) schemes fail closed. */
   const main = read('electron/main.mjs');
   assert.match(main, /fromPartition\('persist:zephyr-one'/);
   assert.match(main, /partition: 'persist:zephyr-one'/);
   assert.match(main, /setPermissionRequestHandler/);
   assert.match(main, /callback\(false\)/);
-  assert.match(main, /url\.startsWith\('https:\/\/'\)/);
-  assert.doesNotMatch(main, /url\.startsWith\('http:\/\/127\.0\.0\.1:'\) \|\| url\.startsWith\('https:\/\/'\) \|\| url\.startsWith\('http:\/\/'\)/);
+  assert.match(main, /function openExternalHttpUrl\(url\)/);
+  assert.match(main, /shell\.openExternal\(parsed\.href\)/);
+  assert.match(main, /isOwnLoopbackOrigin\(text, currentBaseUrl\(\)\)/);
+  assert.doesNotMatch(main, /url\.startsWith\('http:\/\/127\.0\.0\.1:'\) \|\| url\.startsWith\('https:\/\/\)' \|\| url\.startsWith\('http:\/\/\)'/);
 });
 
 test('window-bound IPC acts only on the sender window', () => {

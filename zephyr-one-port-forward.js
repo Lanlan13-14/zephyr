@@ -1,5 +1,5 @@
 /*
- * zephyr-one-port-forward.js - local port forwarding (ssh -L) for Zephyr One.
+ * zephyr-one-port-forward.js - local (-L) and remote (-R) port forwarding for Zephyr One.
  *
  * WHERE THE LISTENER LIVES
  *
@@ -104,13 +104,30 @@ function parseTargetHost(value) {
     return host;
 }
 
+function parseListenHostForMode(value, mode) {
+    // Remote forward listens on the SSH server. Keep it on server loopback by
+    // default so a local service is never exposed to the whole public internet
+    // without the user explicitly knowing. Explicit 0.0.0.0 is still refused
+    // here (server loopback only, same safety model as -L).
+    return parseListenHost(value);
+}
+
+function parseMode(value) {
+    const text = String(value || 'L').trim().toUpperCase();
+    if (text === 'L' || text === 'LOCAL' || text === '本地' || text === '本地转发') return 'L';
+    if (text === 'R' || text === 'REMOTE' || text === '远程' || text === '远程转发') return 'R';
+    throw new ForwardError('invalid_mode', '转发方向只能是「本机转服务器」或「服务器转本机」', 400, 'mode');
+}
+
 function parseRule(input) {
     const body = input && typeof input === 'object' ? input : {};
+    const mode = parseMode(body.mode);
     return {
-        listenHost: parseListenHost(body.listenHost),
-        listenPort: parsePort(body.listenPort, 'listenPort', '本地端口'),
+        mode,
+        listenHost: parseListenHostForMode(body.listenHost, mode),
+        listenPort: parsePort(body.listenPort, 'listenPort', mode === 'R' ? '服务器监听端口' : '本机端口'),
         targetHost: parseTargetHost(body.targetHost),
-        targetPort: parsePort(body.targetPort, 'targetPort', '目标端口'),
+        targetPort: parsePort(body.targetPort, 'targetPort', mode === 'R' ? '本机目标端口' : '目标端口'),
         note: String(body.note ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, MAX_NOTE_LENGTH),
     };
 }
@@ -172,17 +189,21 @@ function probePortInUse(host, port, timeoutMs = PORT_PROBE_TIMEOUT_MS) {
 class LocalForward {
     constructor(spec, { logger = console } = {}) {
         this.id = crypto.randomUUID();
-        Object.assign(this, spec);
+        this.mode = spec.mode === 'R' ? 'R' : 'L';
+        const { mode, ...rest } = spec;
+        Object.assign(this, rest);
+        this.mode = this.mode;
         this.logger = logger;
         this.state = STATE.STOPPED;
-        /* Why the rule is in this state, when the user did not ask for it. */
         this.reason = '';
-        /* Last per-connection failure, e.g. the target refused. The listener
-         * itself is healthy, so this never changes the state. */
         this.lastConnectionError = '';
         this.generation = 0;
         this.server = null;
         this.sockets = new Set();
+        this.channels = new Set();
+        this.client = null;
+        this.boundListenHost = null;
+        this.boundListenPort = null;
         this.closedBytesUp = 0;
         this.closedBytesDown = 0;
         this.totalConnections = 0;
@@ -193,10 +214,6 @@ class LocalForward {
         return this.state === STATE.STARTING || this.state === STATE.ACTIVE || this.state === STATE.STOPPING;
     }
 
-    /**
-     * @param {object} client connected ssh2 client
-     * @param {() => boolean} isAlive false once that client is gone
-     */
     async start(client, isAlive = () => true) {
         while (this.settling) await this.settling;
         if (this.state === STATE.ACTIVE) return;
@@ -206,11 +223,14 @@ class LocalForward {
         this.closedBytesUp = 0;
         this.closedBytesDown = 0;
         this.totalConnections = 0;
-        const opening = this.open(client, isAlive, ++this.generation);
+        const opening = this.mode === 'R'
+            ? this.openRemote(client, isAlive, ++this.generation)
+            : this.open(client, isAlive, ++this.generation);
         this.settle(opening);
         await opening;
     }
 
+    /* Local forward (-L): listen on this computer, forwardOut to server target. */
     async open(client, isAlive, generation) {
         const at = endpoint(this.listenHost, this.listenPort);
         let server = null;
@@ -223,8 +243,6 @@ class LocalForward {
                 server.listen({ host: this.listenHost, port: this.listenPort, exclusive: true }, resolve);
             });
             this.assertCurrent(generation);
-            /* The session may have ended while this start was still waiting for
-             * an earlier stop, when there was nothing running to cancel. */
             if (!isAlive()) throw new ForwardError('session_not_connected', 'SSH 会话已断开，未启动转发', 409);
         } catch (error) {
             try { server?.close(); } catch { /* never listened */ }
@@ -240,7 +258,118 @@ class LocalForward {
         server.on('error', (error) => { void this.stop(listenError(error, this).message); });
         this.server = server;
         this.state = STATE.ACTIVE;
-        this.logger.info?.('[one-port-forward] listening', { ruleId: this.id, listen: at });
+        this.logger.info?.('[one-port-forward] listening', { ruleId: this.id, mode: 'L', listen: at });
+    }
+
+    /* Remote forward (-R): ask SSH server to listen via forwardIn; on
+     * 'tcp connection', accept the channel and dial this.targetHost:port locally. */
+    async openRemote(client, isAlive, generation) {
+        this.client = client;
+        this.boundListenHost = this.listenHost;
+        this.boundListenPort = this.listenPort;
+        try {
+            this.assertCurrent(generation);
+            const realPort = await new Promise((resolve, reject) => {
+                try {
+                    client.forwardIn(this.listenHost, this.listenPort, (error, assignedPort) => {
+                        if (error) reject(error);
+                        else resolve(Number(assignedPort) || this.listenPort);
+                    });
+                } catch (err) { reject(err); }
+            });
+            this.assertCurrent(generation);
+            if (!isAlive()) {
+                await this.unforwardRemote(client).catch(() => {});
+                throw new ForwardError('session_not_connected', 'SSH 会话已断开，未启动转发', 409);
+            }
+            // Store real assigned port (if server chose an ephemeral one when asked 0, though 1..65535 is required by parseRule).
+            this.boundListenPort = realPort || this.listenPort;
+            this.boundListenHost = this.listenHost;
+            const onTcpConnection = (info, accept, reject) => {
+                // ssh2 emits { n, destPort, srcIP, srcPort } on 'tcp connection'.
+                const destIp = String(info?.n ?? info?.destIP ?? '').trim();
+                const destPort = Number(info?.destPort || 0);
+                if (destPort !== this.boundListenPort) return;
+                // Match loopback bind (ssh2 normalizes host to bound string; compare IP loosely for 127.0.0.1 vs localhost).
+                const sameHost = destIp === this.boundListenHost
+                    || (destIp === 'localhost' && this.boundListenHost === '127.0.0.1')
+                    || (destIp === '127.0.0.1' && this.boundListenHost === 'localhost');
+                if (!sameHost) return;
+                let channel = null;
+                try { channel = accept(); } catch { try { reject?.(); } catch {} return; }
+                this.acceptRemoteChannel(channel, client);
+            };
+            client.on('tcp connection', onTcpConnection);
+            this._onTcpConnection = onTcpConnection;
+            this.state = STATE.ACTIVE;
+            this.logger.info?.('[one-port-forward] remote listening', { ruleId: this.id, mode: 'R', listen: endpoint(this.boundListenHost, this.boundListenPort) });
+        } catch (error) {
+            await this.unforwardRemote(client).catch(() => {});
+            if (generation === this.generation) {
+                this.state = STATE.ERROR;
+                this.reason = this.humanRemoteError(error);
+            } else {
+                this.state = STATE.STOPPED;
+            }
+            throw new ForwardError('remote_listen_failed', this.humanRemoteError(error), 409, 'listenPort');
+        }
+    }
+
+    humanRemoteError(error) {
+        const msg = String(error?.message || '');
+        if (/Administratively prohibited|prohibited|refused|Unable to bind/i.test(msg)) {
+            return `服务器不允许在其上监听 ${endpoint(this.listenHost, this.listenPort)}（端口可能被占用或服务器 sshd 禁用了 AllowTcpForwarding / GatewayPorts）`;
+        }
+        return `在服务器上监听端口失败：${msg || '未知错误'}`;
+    }
+
+    unforwardRemote(client = this.client) {
+        const host = this.boundListenHost || this.listenHost;
+        const port = this.boundListenPort || this.listenPort;
+        if (this._onTcpConnection && client) {
+            client.off('tcp connection', this._onTcpConnection);
+            this._onTcpConnection = null;
+        }
+        if (!client || client._sock?.destroyed || typeof client.unforwardIn !== 'function') return Promise.resolve();
+        return new Promise((resolve) => {
+            let finished = false;
+            const done = () => { if (!finished) { finished = true; resolve(); } };
+            const timer = setTimeout(done, 2000);
+            if (timer.unref) timer.unref();
+            try {
+                client.unforwardIn(host, port, () => { clearTimeout(timer); done(); });
+            } catch { clearTimeout(timer); done(); }
+        });
+    }
+
+    acceptRemoteChannel(channel) {
+        if (!channel) return;
+        channel.on('error', () => {});
+        if (this.state !== STATE.ACTIVE || this.sockets.size >= MAX_CONNECTIONS_PER_RULE) {
+            try { channel.destroy(); } catch {}
+            return;
+        }
+        this.totalConnections += 1;
+        const localSock = net.connect({ host: this.targetHost, port: this.targetPort, allowHalfOpen: true });
+        localSock.setNoDelay(true);
+        localSock.on('error', (err) => {
+            this.lastConnectionError = `无法连接你电脑上的 ${endpoint(this.targetHost, this.targetPort)}：${err?.message || ''}`;
+            try { channel.destroy(); } catch {}
+        });
+        this.sockets.add(localSock);
+        this.channels.add(channel);
+        localSock.once('close', () => {
+            this.sockets.delete(localSock);
+            this.closedBytesUp += localSock.bytesRead || 0;
+            this.closedBytesDown += localSock.bytesWritten || 0;
+            try { channel.destroy(); } catch {}
+            this.channels.delete(channel);
+        });
+        channel.once('close', () => {
+            this.channels.delete(channel);
+            try { if (!localSock.destroyed) localSock.destroySoon(); } catch { try { localSock.destroy(); } catch {} }
+        });
+        channel.pipe(localSock).pipe(channel);
     }
 
     settle(transition) {
@@ -275,22 +404,17 @@ class LocalForward {
 
         const onChannel = (error, channel) => {
             if (error) {
-                this.lastConnectionError = `无法连接 ${endpoint(this.targetHost, this.targetPort)}：${error.message}`;
+                this.lastConnectionError = `无法连接服务器那边的 ${endpoint(this.targetHost, this.targetPort)}：${error.message}`;
                 socket.destroy();
                 return;
             }
             channel.on('error', () => {});
-            /* The local program gave up, or the rule was stopped, while the
-             * remote side was still connecting. */
             if (socket.destroyed) {
                 channel.destroy();
                 return;
             }
             socket.once('close', () => channel.destroy());
-            /* Flush what the target already sent before closing locally. */
             channel.once('close', () => socket.destroySoon());
-            /* pipe() forwards EOF in each direction separately, which keeps
-             * half-closed protocols working, and applies back-pressure. */
             socket.pipe(channel).pipe(socket);
         };
         try {
@@ -306,7 +430,6 @@ class LocalForward {
         }
     }
 
-    /** Close the listener and every connection. Resolves once the port is free. */
     stop(reason = '') {
         if (this.state === STATE.STOPPING) return this.settling;
         const previous = this.state;
@@ -314,28 +437,46 @@ class LocalForward {
         this.reason = reason;
         if (previous === STATE.STARTING) {
             this.state = STATE.STOPPING;
-            return this.settling;
+            // For remote forward, forwardIn callback will eventually fail/abort or unforward in settle
+            return Promise.resolve(this.settling).then(() => {
+                if (this.state === STATE.STOPPING) return this.stopCleanup();
+            });
         }
         if (previous !== STATE.ACTIVE) {
             this.state = STATE.STOPPED;
+            if (this.mode === 'R') return this.unforwardRemote();
             return Promise.resolve();
         }
         this.state = STATE.STOPPING;
         return this.settle(this.close());
     }
 
+    async stopCleanup() {
+        if (this.mode === 'R') await this.unforwardRemote();
+        this.state = STATE.STOPPED;
+    }
+
     async close() {
         const { server } = this;
         this.server = null;
-        const closed = [new Promise((resolve) => { server.close(resolve); })];
+        const closed = [];
+        if (this.mode === 'R') {
+            closed.push(this.unforwardRemote());
+        } else if (server) {
+            closed.push(new Promise((resolve) => { try { server.close(resolve); } catch { resolve(); } }));
+        }
         for (const socket of this.sockets) {
             closed.push(new Promise((resolve) => { socket.once('close', resolve); }));
-            socket.destroy();
+            try { socket.destroy(); } catch {}
         }
+        for (const channel of this.channels) {
+            try { channel.destroy(); } catch {}
+        }
+        this.channels.clear();
         await Promise.all(closed);
         this.state = STATE.STOPPED;
         this.logger.info?.('[one-port-forward] released', {
-            ruleId: this.id, listen: endpoint(this.listenHost, this.listenPort), reason: this.reason,
+            ruleId: this.id, mode: this.mode, listen: endpoint(this.listenHost, this.listenPort), reason: this.reason,
         });
     }
 
@@ -348,6 +489,7 @@ class LocalForward {
         }
         return {
             id: this.id,
+            mode: this.mode,
             listenHost: this.listenHost,
             listenPort: this.listenPort,
             targetHost: this.targetHost,
@@ -458,8 +600,8 @@ class PortForwardManager {
             throw new ForwardError('too_many_rules', `每个会话最多 ${MAX_RULES_PER_SESSION} 条转发规则`, 409);
         }
         for (const other of bucket.rules.values()) {
-            if (other.listenHost === spec.listenHost && other.listenPort === spec.listenPort) {
-                throw new ForwardError('duplicate_rule', `${endpoint(spec.listenHost, spec.listenPort)} 已有一条转发规则`, 409, 'listenPort');
+            if (other.mode === spec.mode && other.listenHost === spec.listenHost && other.listenPort === spec.listenPort) {
+                throw new ForwardError('duplicate_rule', (spec.mode === 'R' ? '服务器上的 ' : '本机上的 ') + `${endpoint(spec.listenHost, spec.listenPort)} 已有一条同方向的转发规则，请直接开启或编辑原有规则` , 409, 'listenPort');
             }
         }
         const rule = new LocalForward(spec, { logger: this.logger });
@@ -480,10 +622,11 @@ class PortForwardManager {
         for (const other of this.buckets.values()) {
             for (const candidate of other.rules.values()) {
                 if (candidate !== rule && candidate.holdsPort
+                    && candidate.mode === rule.mode
                     && candidate.listenHost === rule.listenHost && candidate.listenPort === rule.listenPort) {
                     throw new ForwardError(
                         'port_in_use_by_rule',
-                        `${endpoint(rule.listenHost, rule.listenPort)} 正被另一个终端会话的转发规则使用`,
+                        (rule.mode === 'R' ? '服务器上的 ' : '本机上的 ') + `${endpoint(rule.listenHost, rule.listenPort)} 正被另一个终端会话的转发规则使用`,
                         409,
                         'listenPort',
                     );

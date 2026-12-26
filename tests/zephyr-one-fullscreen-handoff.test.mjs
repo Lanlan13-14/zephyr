@@ -82,6 +82,8 @@ function loadOpenProductWindow({ initialMainWindow, runtimeReady = true }) {
     writeUiReadyMarker: () => {},
     fetch: async () => ({ ok: false }),
     process: { env: {} },
+    app: { getPath: () => '/tmp/userdata' },
+    readLaunchAppearance: () => ({ theme: 'dark', palette: 'frost' }),
     Promise,
   };
   vm.createContext(ctx);

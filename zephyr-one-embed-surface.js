@@ -405,7 +405,64 @@ function regionOf(html, edit) {
     return { start, end: end === -1 ? html.length : end };
 }
 
-function applyEmbeddedSurface(source) {
+/* Canvas colors matching zephyr_one/src/styles/launch-overlay.css so the
+ * embedded product's first frame uses the EXACT same background as the launch
+ * overlay, regardless of palette or theme. */
+const ONE_LAUNCH_CANVAS = {
+    dark: { frost: '#101114', lava: '#100e0c', asagi: '#090f0e', cyber: '#090e12' },
+    light: { frost: '#f5f5f7', lava: '#f7f3ef', asagi: '#f2f6f5', cyber: '#f2f5f7' },
+};
+const ONE_PRODUCT_BG = {
+    dark: { frost: '#101114', lava: '#12110f', asagi: '#0f1414', cyber: '#0d1114' },
+    light: { frost: '#f5f5f7', lava: '#f7f3ef', asagi: '#f2f6f5', cyber: '#f2f5f7' },
+};
+
+function normalizeBootAppearance(appearance) {
+    const theme = appearance && appearance.theme === 'light' ? 'light' : 'dark';
+    const palette = ['frost', 'lava', 'asagi', 'cyber'].includes(appearance?.palette) ? appearance.palette : 'frost';
+    return { theme, palette, canvas: ONE_LAUNCH_CANVAS[theme][palette] || ONE_LAUNCH_CANVAS[theme].frost };
+}
+
+function injectFirstFrameTheme(html, appearance) {
+    const hasExplicit = !!(appearance && (appearance.theme || appearance.palette));
+    const mTheme = (html.match(/<html[^>]*\bdata-theme="([^"]+)"/) || [])[1] || 'dark';
+    const mPal = (html.match(/<html[^>]*\bdata-palette="([^"]+)"/) || [])[1] || 'frost';
+    const resolvedAppearance = hasExplicit ? appearance : { theme: mTheme, palette: mPal };
+    const boot = normalizeBootAppearance(resolvedAppearance);
+    // Strip legacy async theme bootstrap (await invoke -> dark flash).
+    html = html.replace(/<script>\(async\(\)=>\{try\{const a=await window\.zephyrOne[\s\S]*?<\/script>\n?/, '');
+    // Only rewrite <html ...> when caller passed an explicit launch appearance
+    // (production path). Default paramless applyEmbeddedSurface(html) leaves the
+    // <html> tag untouched so legacy transform expectations stay exact.
+    // Keep <html ...> attribute markup unchanged so EDITS idempotency logic
+    // stays exact. A parser-blocking synchronous script in <head> sets
+    // data-theme and data-palette before Chromium paints its very first frame.
+    const themeSetTag = `<script id="oneFirstFrameThemeScript">(function(){var r=document.documentElement;r.setAttribute('data-theme','${boot.theme}');r.setAttribute('data-palette','${boot.palette}');})();</script>`;
+    if (html.includes('id="oneFirstFrameThemeScript"')) {
+        html = html.replace(/<script id="oneFirstFrameThemeScript">[\s\S]*?<\/script>/, themeSetTag);
+    } else {
+        html = html.replace('</head>', `${themeSetTag}\n</head>`);
+    }
+    const styleTag = `<style id="oneFirstFrameStyle">html,body,.app-shell{background-color:${boot.canvas}!important}html[data-zephyr-product="one"] #oneBootCurtain{position:fixed;inset:0;z-index:2147483646;background:${boot.canvas};display:flex;align-items:center;justify-content:center;transition:opacity 180ms ease}html[data-zephyr-product="one"] #oneBootCurtain.one-boot-done{opacity:0;pointer-events:none}html[data-zephyr-product="one"] #oneBootCurtain .one-boot-dot{width:10px;height:10px;border-radius:50%;background:#2483eb;animation:oneBootPulse 1.1s ease-in-out infinite}@keyframes oneBootPulse{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1.1)}}</style>`;
+    if (html.includes('id="oneFirstFrameStyle"')) {
+        html = html.replace(/<style id="oneFirstFrameStyle">[\s\S]*?<\/style>/, styleTag);
+    } else {
+        html = html.replace('</head>', `${styleTag}\n</head>`);
+    }
+
+    const bootScript = `<script data-one-boot-script="1">(function(){try{var r=document.documentElement;var th=r.dataset.theme||'dark';var pal=r.dataset.palette||'frost';var m={dark:{frost:['#101114','#1b1c20','#f4f4f6','#0a0a0a'],lava:['#100e0c','#1e1c19','#f5f2ee','#0d0b09'],asagi:['#090f0e','#1a2020','#edf3f2','#060b0a'],cyber:['#090e12','#171c20','#edf2f5','#060a0d']},light:{frost:['#f5f5f7','#ffffff','#1d1d1f','#ffffff'],lava:['#f7f3ef','#ffffff','#2b241f','#ffffff'],asagi:['#f2f6f5','#ffffff','#1f2625','#ffffff'],cyber:['#f2f5f7','#ffffff','#1f2427','#ffffff']}};var p=(m[th]||m.dark)[pal]||m.dark.frost;r.style.setProperty('--bg',p[0]);r.style.setProperty('--canvas',p[0]);r.style.setProperty('--surface',p[1]);r.style.setProperty('--text',p[2]);r.style.setProperty('--term-bg',p[3]);r.style.backgroundColor=p[0];if(document.body){document.body.style.backgroundColor=p[0];}if(!document.getElementById('oneBootCurtain')){var c=document.createElement('div');c.id='oneBootCurtain';c.setAttribute('aria-hidden','true');c.innerHTML='<div class="one-boot-dot"></div>';var mount=function(){if(document.body){if(!c.isConnected)document.body.appendChild(c);}else{setTimeout(mount,10);}};mount();var done=false;var reveal=function(){if(done)return;done=true;c.classList.add('one-boot-done');setTimeout(function(){if(c.parentNode)c.parentNode.removeChild(c);},240);};window.__zephyrOneRevealProduct=reveal;setTimeout(reveal,2000);var tick=function(){if(done)return;if(window.__zephyrAppReady||document.documentElement.dataset.appBindEvents==='done'){setTimeout(function(){requestAnimationFrame(function(){requestAnimationFrame(reveal);});},120);}else{setTimeout(tick,40);}};setTimeout(tick,40);}}catch(e){}})();</script>`;
+    if (html.includes('data-one-boot-script="1"')) {
+        html = html.replace(/<script data-one-boot-script="1">[\s\S]*?<\/script>/, bootScript);
+    } else {
+        html = html.replace('</head>', `${bootScript}\n</head>`);
+    }
+    const curtainTag = '<div id="oneBootCurtain" aria-hidden="true"><div class="one-boot-dot"></div></div>';
+    html = html.split(curtainTag + '\n').join('').split(curtainTag).join('');
+    html = html.replace(/<body([^>]*)>\n?/, (m, attrs) => `<body${attrs}>\n${curtainTag}\n`);
+    return html;
+}
+
+function applyEmbeddedSurface(source, appearance) {
     let html = String(source || '');
     const applied = [];
     const skipped = [];
@@ -470,11 +527,10 @@ function applyEmbeddedSurface(source) {
     else skipped.push('add-window-controls');
     html = withControls.html;
 
-    /* The preload creates window.zephyrOne before any page module, so this
-     * bootstrap can persist the product theme before app.js resolves its
-     * server-side appearance. It also survives the loopback port changing. */
-    const oneThemeBootstrap = '<script>(async()=>{try{const a=await window.zephyrOne?.invoke?.("get_launch_appearance");if(a?.theme==="light"||a?.theme==="dark")document.documentElement.dataset.theme=a.theme;}catch{}})();</script>';
-    if (!html.includes('get_launch_appearance')) html = html.replace('</head>', `${oneThemeBootstrap}\n</head>`);
+    /* Inline the saved theme/palette synchronously on the <html> tag so the
+     * first painted frame already matches the launch overlay; no async invoke
+     * flash. */
+    html = injectFirstFrameTheme(html, appearance);
     return {
         /* Two overlays, injected in dependency order. The security script
          * installs `window.__zephyrOneUnlock`, which app.js consults on every
@@ -502,6 +558,8 @@ function applyEmbeddedSurface(source) {
 module.exports = {
     WINDOW_CONTROLS,
     applyEmbeddedSurface,
+    injectFirstFrameTheme,
+    normalizeBootAppearance,
     countOccurrences,
     /* Exported so the contract test asserts uniqueness against the *same*
      * region logic the transform uses. A reimplementation in the test could

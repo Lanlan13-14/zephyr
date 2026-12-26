@@ -48,6 +48,11 @@
   async function writeClipboard(value) {
     const valueString = String(value ?? '');
     if (!valueString) return false;
+    try {
+      if (typeof window.zephyrOne?.writeClipboardText === 'function') {
+        if (await window.zephyrOne.writeClipboardText(valueString)) return true;
+      }
+    } catch {}
     try { await navigator.clipboard.writeText(valueString); return true; } catch {}
     const area = doc.createElement('textarea');
     area.value = valueString;
@@ -61,6 +66,12 @@
   }
 
   async function readClipboard() {
+    try {
+      if (typeof window.zephyrOne?.readClipboardText === 'function') {
+        const text = await window.zephyrOne.readClipboardText();
+        if (typeof text === 'string') return text;
+      }
+    } catch {}
     try { return await navigator.clipboard.readText(); } catch { return ''; }
   }
 
@@ -107,6 +118,18 @@
     const selection = window.getSelection();
     selection?.removeAllRanges();
     selection?.addRange(range);
+  }
+
+  function openLink(href) {
+    const url = String(href || '').trim();
+    if (!url) return false;
+    try {
+      if (typeof window.zephyrOne?.openExternalUrl === 'function') {
+        window.zephyrOne.openExternalUrl(url);
+        return true;
+      }
+    } catch {}
+    return false;
   }
 
   function command(el, name) {
@@ -214,7 +237,7 @@
     } else {
       if (link) {
         items.push(
-          { label: text.open(), action: () => link.click() },
+          { label: text.open(), action: () => { if (!openLink(link.href)) link.click(); } },
           { label: text.copyLink(), action: () => writeClipboard(link.href) },
           { separator: true },
         );
@@ -331,6 +354,7 @@
     showMenu,
     readClipboard,
     writeClipboard,
+    openLink,
     alert: (message, title) => dialog({ message, title }).then(() => undefined),
     confirm: (message, options = {}) => dialog({ message, ...options }),
     prompt: (message, defaultValue = '', options = {}) => dialog({ message, defaultValue, ...options }),

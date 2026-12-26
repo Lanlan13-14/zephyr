@@ -2761,5 +2761,12 @@
   "终端布局未能保存：{message}": "Terminal layout was not saved: {message}",
   "终端字号未能保存：{message}": "Terminal font size was not saved: {message}",
   "以下设置未写入：{keys}": "These settings were not stored: {keys}",
-  "左上角标题、图标和自定义 JS 由管理员统一设置。": "The top-left title, icon and custom JS are set by the administrator."
+  "左上角标题、图标和自定义 JS 由管理员统一设置。": "The top-left title, icon and custom JS are set by the administrator.",
+  "向左滚动": "Scroll left",
+  "向右滚动": "Scroll right",
+  "跳过 SSH 主机指纹验证（仅本次）": "Skip SSH host fingerprint verification (this time only)",
+  "安全选项": "Security options",
+  "正在建立连接…": "Connecting…",
+  "直接连接一次": "Connect without saving",
+  "服务器重装后指纹变了连不上时勾选，只对接下来的一次连接生效，不修改保存的配置": "Use this when a reinstalled server changed its host key. Applies to the next connection only and does not change saved settings."
 }
