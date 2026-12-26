@@ -6,20 +6,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Zephyr</title>
     <link rel="icon" type="image/svg+xml" href="/zephyr-mark.svg">
-    <link rel="modulepreload" href="vendor/zephyr-motion/index.js?v=20261226-ui46">
-    <link rel="modulepreload" href="i18n/runtime.js?v=20261226-ui46">
-    <link rel="modulepreload" href="app.js?v=20261226-ui46">
+    <link rel="modulepreload" href="vendor/zephyr-motion/index.js?v=20261226-ui47">
+    <link rel="modulepreload" href="i18n/runtime.js?v=20261226-ui47">
+    <link rel="modulepreload" href="app.js?v=20261226-ui47">
     <link rel="modulepreload" href="floating-panel.js?v=20260731-panel-drag-physics4">
     <link rel="stylesheet" href="native-ui.css?v=20261026-native1">
-    <link rel="stylesheet" href="style.css?v=20261226-ui46">
-    <link rel="stylesheet" href="zephyr-terminal-spec.css?v=20261226-ui46">
-    <link rel="stylesheet" href="remote-exec-tools.css?v=20261226-ui46">
-    <link rel="stylesheet" href="terminal-shortcut-settings.css?v=20261226-ui46">
+    <link rel="stylesheet" href="style.css?v=20261226-ui47">
+    <link rel="stylesheet" href="zephyr-terminal-spec.css?v=20261226-ui47">
+    <link rel="stylesheet" href="remote-exec-tools.css?v=20261226-ui47">
+    <link rel="stylesheet" href="terminal-shortcut-settings.css?v=20261226-ui47">
     <link rel="stylesheet" href="panel-pin.css?v=20260830-desktop-panel-pin8">
-    <script src="liquid-glass-renderer.js?v=20261226-ui46" defer></script>
-    <script src="liquid-glass-tab-layout.js?v=20261226-ui46" defer></script>
-    <script src="liquid-glass-nav.js?v=20261226-ui46" defer></script>
-    <script src="liquid-glass-slider.js?v=20261226-ui46" defer></script>
+    <script src="liquid-glass-renderer.js?v=20261226-ui47" defer></script>
+    <script src="liquid-glass-tab-layout.js?v=20261226-ui47" defer></script>
+    <script src="liquid-glass-nav.js?v=20261226-ui47" defer></script>
+    <script src="liquid-glass-slider.js?v=20261226-ui47" defer></script>
     <script src="native-ui.js?v=20261026-native2" defer></script>
     <script src="native-select.js?v=20261026-native1" defer></script>
 </head>
@@ -163,6 +163,10 @@
                         <div class="remote-stage-toolbar" id="remoteStageToolbar">
                             <div class="remote-stage-tabs" id="remoteStageTabs" role="tablist" aria-label="实时执行窗口列表" data-i18n-aria-label="实时执行窗口列表"></div>
                             <div class="remote-stage-actions">
+                                <button type="button" class="tool-btn remote-stage-btn force-hidden" id="remotePromoteActiveBtn" title="进入完整终端页" data-i18n-title="进入完整终端页" aria-label="进入完整终端页" data-i18n-aria-label="进入完整终端页">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
+                                    <span data-i18n="进入终端页">进入终端页</span>
+                                </button>
                                 <button type="button" class="tool-btn remote-stage-btn" id="remoteBroadcastToggleBtn" title="开启后在任一窗口输入将同步广播至全部已选窗口" data-i18n-title="开启后在任一窗口输入将同步广播至全部已选窗口" aria-label="同步广播输入" data-i18n-aria-label="同步广播输入" aria-pressed="false">
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>
                                     <span data-i18n="同步输入">同步输入</span>
@@ -170,10 +174,6 @@
                                 <button type="button" class="tool-btn remote-stage-btn force-hidden" id="remoteExitZoomBtn" title="退出单窗放大，返回多窗口网格视图 (Esc)" data-i18n-title="退出单窗放大，返回多窗口网格视图 (Esc)" aria-label="返回多窗口网格" data-i18n-aria-label="返回多窗口网格">
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
                                     <span data-i18n="返回多窗口">返回多窗口</span>
-                                </button>
-                                <button type="button" class="tool-btn remote-stage-btn force-hidden" id="remotePromoteActiveBtn" title="进入完整终端页" data-i18n-title="进入完整终端页" aria-label="进入完整终端页" data-i18n-aria-label="进入完整终端页">
-                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
-                                    <span data-i18n="进入终端页">进入终端页</span>
                                 </button>
                             </div>
                         </div>
@@ -1819,9 +1819,9 @@
     </div>
 
     <div class="toast-container" id="toastHost" aria-live="polite"></div>
-<script src="preview-mock.js?v=20261226-ui46" type="module"></script>
+<script src="preview-mock.js?v=20261226-ui47" type="module"></script>
     <script src="ai-thinking-policy.js?v=20260730-thinking-policy1"></script>
-<script src="app.js?v=20261226-ui46" type="module"></script>
+<script src="app.js?v=20261226-ui47" type="module"></script>
     <script>
         // Paint last shell immediately (before module load) to avoid dashboard flash.
         try {
