@@ -404,9 +404,17 @@ export async function stopRuntime() {
   });
 }
 
-export function localAppUrl() {
+export function localAppUrl(appearance = null) {
   if (!state.baseUrl) throw new Error('embedded product is not ready for trusted entry');
-  return `${state.baseUrl.replace(/\/+$/, '')}${LOCAL_APP_PATH}`;
+  let url = `${state.baseUrl.replace(/\/+$/, '')}${LOCAL_APP_PATH}`;
+  if (appearance) {
+    const params = new URLSearchParams();
+    if (appearance.theme) params.set('launchTheme', String(appearance.theme));
+    if (appearance.palette) params.set('launchPalette', String(appearance.palette));
+    const qs = params.toString();
+    if (qs) url += `&${qs}`;
+  }
+  return url;
 }
 
 export function sessionCookie() {

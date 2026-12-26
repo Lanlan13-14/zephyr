@@ -4,6 +4,17 @@ contextBridge.exposeInMainWorld('zephyrOne', {
   invoke(command, args) {
     return ipcRenderer.invoke(command, args);
   },
+  // Native clipboard via main process (works even with browser clipboard-read
+  // permission set to false).
+  readClipboardText() {
+    return ipcRenderer.invoke('one_clipboard_read_text');
+  },
+  writeClipboardText(text) {
+    return ipcRenderer.invoke('one_clipboard_write_text', String(text ?? ''));
+  },
+  openExternalUrl(url) {
+    return ipcRenderer.invoke('one_shell_open_external', String(url || ''));
+  },
   onProgress(listener) {
     if (typeof listener !== 'function') return () => {};
     const handler = (_event, payload) => listener(payload);

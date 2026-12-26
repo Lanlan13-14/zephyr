@@ -2498,6 +2498,11 @@ function buildSSHConfig(conn, timeout = 10000) {
         authMethods: { password: hasPassword && !hasPrivateKey, privateKey: hasPrivateKey, passphrase: hasPrivateKey && hasPassword },
         timeout,
     });
+    if (conn.skipHostKeyVerify === true || resolvedConn.skipHostKeyVerify === true) {
+        // Explicit per-connection opt-out: skip host fingerprint verification
+        // (useful right after reinstalling a server on the same IP).
+        cfg.hostVerifier = () => true;
+    }
     if (!host || !username) throw new Error('主机和用户名不能为空');
     if (hasPrivateKey) {
         cfg.privateKey = privateKey;
@@ -3044,17 +3049,18 @@ async function createRoutedSSHConnection(conn, timeout = 10000) {
     try {
         if (!plan.hops.length) {
             const sock = plan.firstProxy ? await openProxyConnection(plan.firstProxy, conn.host, conn.port, timeout) : undefined;
-            const client = await connectSSHClient(conn, { timeout, sock });
+            const client = await connectSSHClient(conn.skipHostKeyVerify ? { ...conn, skipHostKeyVerify: true } : conn, { timeout, sock });
             clients.push(client);
             return { client, clients, route: describeRoutedPath(plan.firstProxy, conn.name || conn.host) };
         }
 
         let firstSock = plan.firstProxy ? await openProxyConnection(plan.firstProxy, plan.hops[0].host, plan.hops[0].port, timeout) : undefined;
-        let currentClient = await connectSSHClient(plan.hops[0], { timeout, sock: firstSock });
+        const skipHk = !!conn.skipHostKeyVerify;
+        let currentClient = await connectSSHClient(skipHk ? { ...plan.hops[0], skipHostKeyVerify: true } : plan.hops[0], { timeout, sock: firstSock });
         clients.push(currentClient);
         for (const next of [...plan.hops.slice(1), plan.target]) {
             const tunnel = await forwardOut(currentClient, next.host, next.port);
-            currentClient = await connectSSHClient(next, { timeout, sock: tunnel });
+            currentClient = await connectSSHClient(skipHk ? { ...next, skipHostKeyVerify: true } : next, { timeout, sock: tunnel });
             clients.push(currentClient);
         }
         const hopLabels = plan.hops.map((h) => h.routeName || h.name || h.host);
@@ -3394,7 +3400,8 @@ async function openRoutedTcpConnection(conn, targetPort, timeout = 10000) {
             return { socket, clients, route: describeRoutedPath(plan.firstProxy, conn.name || `${targetHost}:${port}`) };
         }
         const firstSock = plan.firstProxy ? await openProxyConnection(plan.firstProxy, plan.hops[0].host, plan.hops[0].port, timeout) : undefined;
-        let currentClient = await connectSSHClient(plan.hops[0], { timeout, sock: firstSock });
+        const skipHk = !!conn.skipHostKeyVerify;
+        let currentClient = await connectSSHClient(skipHk ? { ...plan.hops[0], skipHostKeyVerify: true } : plan.hops[0], { timeout, sock: firstSock });
         clients.push(currentClient);
         for (const hop of plan.hops.slice(1)) {
             const tunnel = await forwardOut(currentClient, hop.host, hop.port, timeout);
@@ -7041,7 +7048,8 @@ app.post('/api/connections/test', requireUser, async (req, res) => {
         const authorized = resourceService.resolveForConnectionTest(req.user, conn, {
             savedConnectionId: body.connectionId ? String(body.connectionId) : null,
         });
-        conn = authorized.connection;
+        conn = { ...authorized.connection };
+        if (body.skipHostKeyVerify === true) conn.skipHostKeyVerify = true;
         Object.defineProperty(conn, AUTHORIZED_CONNECTION_TEST_ROUTE, {
             value: authorized.routePlan,
             enumerable: false,
@@ -9105,7 +9113,15 @@ async function sendEmbeddedAppPage(req, res, next) {
          * tab, logout) and give Settings a real landing panel. Throws loudly if
          * app.html changed shape, which the error middleware turns into a JSON
          * 500 rather than a silently degraded page. */
-        const { html: out } = applyEmbeddedSurface(html);
+        /* Pass the launch appearance so the embedded HTML paints the exact
+         * palette/theme of the launch window from its very first frame. The
+         * shell forwards it on localAppUrl() as query params or core reads the
+         * file via ZEPHYR_DATA_DIR parent; query params avoid FS coupling. */
+        const bootAppearance = {
+            theme: String(req.query.launchTheme || '').trim(),
+            palette: String(req.query.launchPalette || '').trim(),
+        };
+        const { html: out } = applyEmbeddedSurface(html, bootAppearance);
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
         res.type('html').send(out);
     } catch (error) {
@@ -11266,6 +11282,8 @@ echo "Docker registry-mirrors 已更新，请重启 Docker 服务使配置生效
                 }
                 const protocol = String(conn.protocol || msg.protocol || 'SSH').toUpperCase();
                 conn.protocol = protocol;
+                // Per-connection opt-out for SSH host fingerprint verification.
+                conn.skipHostKeyVerify = msg.skipHostKeyVerify === true;
                 // Telnet: host is enough; username is display-only / in-band.
                 if (!conn.host) throw new Error('主机不能为空');
                 if (protocol !== 'TELNET' && !conn.username) throw new Error('主机和用户名不能为空');

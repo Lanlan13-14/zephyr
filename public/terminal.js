@@ -1384,8 +1384,14 @@ function selectTerminalTextAtPoint(x, y, reason = 'double-tap', { autoCopy = fal
     );
     // Never copy the whole buffer — only the live selection. Optional autoCopy
     // is for mobile double-tap convenience; desktop uses browser Cmd/Ctrl+C.
-    if (autoCopy && navigator.clipboard?.writeText && cachedSelectionText) {
-        navigator.clipboard.writeText(cachedSelectionText).catch(() => {});
+    if (autoCopy && cachedSelectionText) {
+        if (typeof window.ZephyrNativeUI?.writeClipboard === 'function') {
+            window.ZephyrNativeUI.writeClipboard(cachedSelectionText).catch(() => {});
+        } else if (typeof window.zephyrOne?.writeClipboardText === 'function') {
+            window.zephyrOne.writeClipboardText(cachedSelectionText).catch(() => {});
+        } else if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(cachedSelectionText).catch(() => {});
+        }
         window.setTimeout(showNativeSelectionMenu, 30);
     }
     logTerminalCopyDiagnostics('word-select', {
@@ -13113,7 +13119,13 @@ wtermWrapper.addEventListener('mouseup', () => {
 async function pasteClipboardIntoTerminal(source = 'terminal-contextmenu') {
     let text = '';
     try {
-        text = await navigator.clipboard?.readText?.() || '';
+        if (typeof window.ZephyrNativeUI?.readClipboard === 'function') {
+            text = await window.ZephyrNativeUI.readClipboard() || '';
+        } else if (typeof window.zephyrOne?.readClipboardText === 'function') {
+            text = await window.zephyrOne.readClipboardText() || '';
+        } else {
+            text = await navigator.clipboard?.readText?.() || '';
+        }
     } catch (err) {
         console.warn('[terminal-paste]', 'clipboard read failed', err);
     }
@@ -13248,8 +13260,32 @@ function updateTerminalWebLinks() {
     });
 }
 
+
+function openTerminalLinkUrl(href) {
+    const url = String(href || '').trim();
+    if (!url || !/^https?:\/\//i.test(url)) return false;
+    if (typeof window.zephyrOne?.openExternalUrl === 'function') {
+        window.zephyrOne.openExternalUrl(url);
+        return true;
+    }
+    return false;
+}
+wtermWrapper.addEventListener('click', (e) => {
+    const link = e.target?.closest?.('a[href]');
+    if (!link) return;
+    const href = link.getAttribute('href') || link.href || '';
+    if (openTerminalLinkUrl(href)) {
+        e.preventDefault();
+        e.stopPropagation();
+    }
+}, true);
 wtermWrapper.addEventListener('contextmenu', (e) => {
-    if (terminalMouseTrackingEnabled()) {
+    // Allow native-ui menu to show Open link for OSC8 / plain-text links; only
+    // suppress default Chromium menu when neither link nor menu handler runs.
+}, true);
+
+wtermWrapper.addEventListener('contextmenu', (e) => {
+    if (terminalMouseTrackingEnabled() && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
         sendTerminalMouseEvent(e, 'press');
@@ -13637,8 +13673,13 @@ async function handleTerminalClipboardRequest(request) {
     if (query) { window.dispatchEvent(new CustomEvent('wterm-clipboard-query-blocked', { detail })); return; }
     const text = decodeOsc52Base64(request?.base64); if (text == null) return; detail.text = text;
     if (!window.dispatchEvent(new CustomEvent('wterm-clipboard-write', { detail, cancelable: true }))) return;
-    if (!document.hasFocus() || Date.now() - terminalUserGestureAt > 10000 || !navigator.clipboard?.writeText) { if (typeof showToast === 'function') showToast('终端请求写入剪贴板，请先点击终端后重试'); return; }
-    try { await navigator.clipboard.writeText(text); detail.allowed = true; }
+    const hasNativeClip = typeof window.zephyrOne?.writeClipboardText === 'function' || typeof window.ZephyrNativeUI?.writeClipboard === 'function';
+    if ((!document.hasFocus() || Date.now() - terminalUserGestureAt > 10000) && !hasNativeClip) { if (typeof showToast === 'function') showToast('终端请求写入剪贴板，请先点击终端后重试'); return; }
+    try {
+        if (typeof window.ZephyrNativeUI?.writeClipboard === 'function') detail.allowed = await window.ZephyrNativeUI.writeClipboard(text);
+        else if (typeof window.zephyrOne?.writeClipboardText === 'function') detail.allowed = await window.zephyrOne.writeClipboardText(text);
+        else if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); detail.allowed = true; }
+    }
     catch { if (typeof showToast === 'function') showToast('浏览器阻止了终端剪贴板写入'); }
 }
 
@@ -13889,6 +13930,7 @@ function connectWebSocket(connectionToken = activeConnectionToken, { followOnCon
                 type: 'connect',
                 sessionId: params.tabId || params.sessionId || params.connectionId || '',
                 connectionId: params.connectionId || '',
+                skipHostKeyVerify: params.skipHostKeyVerify === true,
                 host: params.host,
                 port: params.port,
                 username: params.username,

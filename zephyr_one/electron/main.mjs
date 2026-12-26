@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, session, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -132,12 +132,41 @@ function preloadPath() {
 
 function windowBackgroundColor() {
   const appearance = readLaunchAppearance(app.getPath('userData'));
-  return appearance.theme === 'light' ? '#f5f5f7' : '#101114';
+  const light = appearance.theme === 'light';
+  const map = {
+    frost: light ? '#f5f5f7' : '#101114',
+    lava: light ? '#f7f3ef' : '#100e0c',
+    asagi: light ? '#f2f6f5' : '#090f0e',
+    cyber: light ? '#f2f5f7' : '#090e12',
+  };
+  return map[appearance.palette] || map.frost;
 }
 
 function syncWindowBackground(window) {
   if (!window || window.isDestroyed()) return;
   try { window.setBackgroundColor(windowBackgroundColor()); } catch { /* window is closing */ }
+}
+
+function isOwnLoopbackOrigin(url, origin) {
+  if (!origin) return false;
+  try {
+    const target = new URL(url);
+    const own = new URL(origin);
+    return target.origin === own.origin
+      || ((target.hostname === '127.0.0.1' || target.hostname === 'localhost') && target.port === own.port);
+  } catch { return true; }
+}
+
+function openExternalHttpUrl(url) {
+  const text = String(url || '').trim();
+  if (!text || /[\u0000-\u001f]/.test(text)) return false;
+  let parsed = null;
+  try { parsed = new URL(text); } catch { return false; }
+  // Only http(s) can open in the OS browser; refuse our own loopback origin.
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+  if (isOwnLoopbackOrigin(text, currentBaseUrl())) return false;
+  shell.openExternal(parsed.href).catch(() => {});
+  return true;
 }
 
 function createMainWindow() {
@@ -172,9 +201,7 @@ function createMainWindow() {
   });
   wireWindowChrome(window);
   window.webContents.setWindowOpenHandler(({ url }) => {
-    const origin = currentBaseUrl();
-    if (origin && url.startsWith(origin)) return { action: 'deny' };
-    if (url.startsWith('https://')) shell.openExternal(url).catch(() => {});
+    openExternalHttpUrl(url);
     return { action: 'deny' };
   });
   window.webContents.on('will-navigate', (event, url) => {
@@ -183,10 +210,14 @@ function createMainWindow() {
     // Allow in-place navigation to the local core loopback origin; before the
     // runtime exists, allow the launch shell's own local/dev URL.
     if (origin && url.startsWith(origin)) return;
-    if (!productEntered) {
+    event.preventDefault();
+    if (productEntered) {
+      openExternalHttpUrl(url);
+      return;
+    }
+    {
       if (url.startsWith('file://') || (process.env.ELECTRON_RENDERER_URL && url.startsWith(process.env.ELECTRON_RENDERER_URL))) return;
     }
-    event.preventDefault();
   });
   window.webContents.on('did-fail-load', (event) => {
     appendRuntimeLog(
@@ -264,7 +295,7 @@ async function openProductWindow() {
     await oneSession.cookies.remove(cookie.url, cookie.name);
   } catch { /* first launch has nothing to remove */ }
   await oneSession.cookies.set(cookie);
-  const target = localAppUrl();
+  const target = localAppUrl(readLaunchAppearance(app.getPath('userData')));
   try {
     const health = await fetch(`${info.baseUrl.replace(/\/+$/, '')}/healthz`);
     const body = health.ok ? await health.json() : {};
@@ -438,6 +469,19 @@ function wireIpc() {
     }
     return unlock(unlockReason(payload));
   });
+  ipcMain.handle('one_clipboard_read_text', (event) => {
+    if (!senderWindow(event)) return '';
+    return clipboard.readText('clipboard');
+  });
+  ipcMain.handle('one_clipboard_write_text', (event, text) => {
+    if (!senderWindow(event)) return false;
+    clipboard.writeText(String(text ?? '').slice(0, 16 * 1024 * 1024), 'clipboard');
+    return true;
+  });
+  ipcMain.handle('one_shell_open_external', (event, url) => {
+    if (!senderWindow(event)) return false;
+    return openExternalHttpUrl(url);
+  });
   ipcMain.handle('get_shell_preferences', () => readShellPreferences(app.getPath('userData')));
   ipcMain.handle('save_shell_preferences', (_event, prefs) => (
     writeShellPreferences(app.getPath('userData'), prefs)
@@ -445,7 +489,9 @@ function wireIpc() {
   ipcMain.handle('get_launch_appearance', () => readLaunchAppearance(app.getPath('userData')));
   function setLaunchAppearance(appearance) {
     const next = writeLaunchAppearance(app.getPath('userData'), appearance);
-    nativeTheme.themeSource = next.autoTheme ? 'system' : next.theme;
+    // Follow the resolved theme rather than system when autoTheme is on,
+    // because appearance.theme already carries the resolved dark/light value.
+    nativeTheme.themeSource = next.theme;
     syncWindowBackground(mainWindow);
     return next;
   }

@@ -47,7 +47,9 @@ test('One startup and appearance save paths synchronize the native theme', () =>
   assert.match(app, /function syncOneLaunchAppearance\(appearance = getAppearance\(\)\)/);
   assert.ok((app.match(/syncOneLaunchAppearance\(appearance\);/g) || []).length >= 1);
   assert.match(app, /await savePersonalSettings\(\{ appearance: patch \}\);[\s\S]{0,120}?syncOneLaunchAppearance\(\);/);
-  assert.match(read('zephyr-one-embed-surface.js'), /get_launch_appearance/);
+  const mainElectron = read('zephyr_one/electron/main.mjs');
+  assert.match(mainElectron, /localAppUrl\(readLaunchAppearance\(app\.getPath\('userData'\)\)\)/);
+  assert.match(read('zephyr-one-embed-surface.js'), /injectFirstFrameTheme\(html, appearance\)/);
 });
 
 test('owned context menu preserves input selection, editor paste pipeline and password masking', () => {

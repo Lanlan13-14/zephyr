@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const root = new URL('..', import.meta.url).pathname;
+const read = (rel) => fs.readFileSync(root + rel, 'utf8');
+
+const { applyEmbeddedSurface } = require('../zephyr-one-embed-surface.js');
+const { parseRule } = require('../zephyr-one-port-forward.js');
+
+function extractFunction(source, name) {
+  const idx = source.indexOf(`function ${name}(`);
+  assert.ok(idx >= 0, `${name} must exist`);
+  let depth = 0;
+  let seen = false;
+  for (let i = idx; i < source.length; i++) {
+    if (source[i] === '{') { depth++; seen = true; }
+    else if (source[i] === '}') {
+      depth--;
+      if (seen && depth === 0) return source.slice(idx, i + 1);
+    }
+  }
+  throw new Error(`unterminated ${name}`);
+}
+
+// ── 1. Port forwarding: both directions + plain-language UI ─────────────────
+
+test('port forwarding supports both L (PC->server) and R (server->PC) directions', () => {
+  assert.equal(parseRule({ listenPort: 8080, targetHost: '127.0.0.1', targetPort: 80 }).mode, 'L');
+  assert.equal(parseRule({ mode: 'L', listenPort: 8080, targetHost: '127.0.0.1', targetPort: 80 }).mode, 'L');
+  assert.equal(parseRule({ mode: 'R', listenPort: 18080, targetHost: '127.0.0.1', targetPort: 3000 }).mode, 'R');
+  assert.equal(parseRule({ mode: 'remote', listenPort: 18080, targetHost: '127.0.0.1', targetPort: 3000 }).mode, 'R');
+  assert.throws(() => parseRule({ mode: 'bogus', listenPort: 8080, targetHost: '127.0.0.1', targetPort: 80 }), { code: 'invalid_mode' });
+
+  const ui = read('zephyr-one-port-forward-ui.js');
+  assert.match(ui, /data-pf-dir="L"/);
+  assert.match(ui, /data-pf-dir="R"/);
+  assert.match(ui, /本机转服务器 \(-L\)/);
+  assert.match(ui, /服务器转本机 \(-R\)/);
+  assert.match(ui, /你电脑上的服务地址/);
+  assert.match(ui, /values\.mode = currentMode;/);
+  // Every Chinese UI key has an English mapping.
+  assert.match(ui, /服务器转本机 \(-R\)': 'Server to Local \(-R\)'/);
+});
+
+// ── 2. No dark block flash between launch overlay and product page ──────────
+
+test('embedded product page paints first-frame theme synchronously with launch curtain', () => {
+  const appHtml = read('public/app.html');
+  const lightLava = applyEmbeddedSurface(appHtml, { theme: 'light', palette: 'lava' }).html;
+  assert.ok(lightLava.includes("r.setAttribute('data-theme','light');r.setAttribute('data-palette','lava');"), 'synchronous head script sets light theme before first paint');
+  assert.ok(lightLava.includes('background-color:#f7f3ef!important'), 'first frame uses exact lava light canvas');
+  assert.ok(lightLava.includes('id="oneBootCurtain"'), 'boot curtain overlay is present');
+  assert.doesNotMatch(lightLava, /await window\.zephyrOne\?\.invoke\?\.\("get_launch_appearance"\)/, 'no async theme bootstrap flash');
+  assert.equal(applyEmbeddedSurface(lightLava, { theme: 'light', palette: 'lava' }).html, lightLava, 'explicit-appearance transform stays idempotent');
+
+  // Legacy no-arg transform stays byte-for-byte idempotent.
+  const baseOnce = applyEmbeddedSurface(appHtml).html;
+  assert.equal(applyEmbeddedSurface(baseOnce).html, baseOnce);
+
+  const appJs = read('public/app.js');
+  assert.match(appJs, /switchView\(restoredView, \{ instant: true \}\)/);
+  assert.match(appJs, /switchView\('terminal', \{ instant: true \}\)/);
+});
+
+// ── 3. Terminal links open in OS default browser ────────────────────────────
+
+test('Electron openExternalHttpUrl opens external http/https in default browser and refuses own origin and non-http schemes', () => {
+  const main = read('zephyr_one/electron/main.mjs');
+  const opened = [];
+  const ctx = {
+    shell: { openExternal: (u) => { opened.push(u); return Promise.resolve(); } },
+    currentBaseUrl: () => 'http://127.0.0.1:40001',
+    URL, String, Boolean,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(extractFunction(main, 'isOwnLoopbackOrigin') + '\n' + extractFunction(main, 'openExternalHttpUrl') + '\nthis.openExternalHttpUrl = openExternalHttpUrl;', ctx);
+
+  assert.equal(ctx.openExternalHttpUrl('https://github.com/Lanlan13-14/zephyr'), true);
+  assert.equal(ctx.openExternalHttpUrl('http://192.168.1.50:8080/admin'), true);
+  assert.equal(ctx.openExternalHttpUrl('http://127.0.0.1:40001/app.html'), false, 'must not open own loopback origin externally');
+  assert.equal(ctx.openExternalHttpUrl('javascript:alert(1)'), false);
+  assert.equal(ctx.openExternalHttpUrl('file:///etc/passwd'), false);
+  assert.deepEqual(opened, ['https://github.com/Lanlan13-14/zephyr', 'http://192.168.1.50:8080/admin']);
+
+  assert.match(main, /window\.webContents\.setWindowOpenHandler\(\(\{ url \}\) => \{\s*openExternalHttpUrl\(url\);\s*return \{ action: 'deny' \};/);
+  const terminalJs = read('public/terminal.js');
+  assert.match(terminalJs, /function openTerminalLinkUrl\(href\)/);
+  assert.match(terminalJs, /window\.zephyrOne\.openExternalUrl\(url\)/);
+});
+
+// ── 4. Right-click copy & paste work via native clipboard IPC ───────────────
+
+test('preload and native-ui use main-process clipboard IPC instead of blocked navigator.clipboard', () => {
+  const preload = read('zephyr_one/electron/preload.cjs');
+  assert.match(preload, /readClipboardText\(\)/);
+  assert.match(preload, /writeClipboardText\(text\)/);
+  assert.match(preload, /openExternalUrl\(url\)/);
+  assert.match(preload, /'one_clipboard_read_text'/);
+  assert.match(preload, /'one_clipboard_write_text'/);
+
+  const main = read('zephyr_one/electron/main.mjs');
+  assert.match(main, /ipcMain\.handle\('one_clipboard_read_text'/);
+  assert.match(main, /if \(!senderWindow\(event\)\) return '';/);
+  assert.match(main, /clipboard\.readText\('clipboard'\)/);
+  assert.match(main, /clipboard\.writeText\(String\(text/);
+
+  const menu = read('public/native-ui.js');
+  assert.match(menu, /window\.zephyrOne\.writeClipboardText\(valueString\)/);
+  assert.match(menu, /window\.zephyrOne\.readClipboardText\(\)/);
+  assert.match(menu, /if \(!openLink\(link\.href\)\) link\.click\(\)/);
+
+  // Simulate writeClipboard preference order in a VM to prove native bridge works even when navigator.clipboard throws.
+  const writeFn = extractFunction(menu, 'writeClipboard');
+  let nativeWritten = '';
+  const ctx = {
+    window: { zephyrOne: { writeClipboardText: async (t) => { nativeWritten = t; return true; } } },
+    navigator: { clipboard: { writeText: async () => { throw new Error('NotAllowedError'); } } },
+    document: { createElement: () => ({}), body: { appendChild() {} } },
+    String, Promise,
+  };
+  vm.createContext(ctx);
+  const asyncStart = menu.lastIndexOf('async ', menu.indexOf('function writeClipboard('));
+  const asyncFn = menu.slice(asyncStart, menu.indexOf(writeFn) + writeFn.length);
+  vm.runInContext(asyncFn + '\nthis.writeClipboard = writeClipboard;', ctx);
+  return ctx.writeClipboard('copied from terminal').then((ok) => {
+    assert.equal(ok, true);
+    assert.equal(nativeWritten, 'copied from terminal');
+  });
+});
+
+// ── 5. Remote stage tabs overflow arrows ────────────────────────────────────
+
+test('remote stage tabs bar renders left/right overflow arrows matching terminal topbar', () => {
+  const appJs = read('public/app.js');
+  const css = read('public/zephyr-terminal-spec.css');
+  assert.match(appJs, /function ensureRemoteStageTabsScrollControls\(\)/);
+  assert.match(appJs, /leftBtn\.className = 'topbar-scroll-btn left'/);
+  assert.match(appJs, /rightBtn\.className = 'topbar-scroll-btn right'/);
+  assert.match(appJs, /leftBtn\.classList\.toggle\('visible', overflow && sl > 3\)/);
+  assert.match(appJs, /rightBtn\.classList\.toggle\('visible', overflow && sl < maxScroll - 3\)/);
+  assert.match(appJs, /tabsEl\.scrollBy\(\{ left: step, behavior: 'smooth' \}\)/);
+  assert.match(css, /#remoteStageToolbar > \.topbar-scroll-btn\.visible\s*\{[\s\S]*?pointer-events:\s*auto/);
+  assert.match(css, /#remoteStageToolbar\.remote-has-overflow > \.remote-stage-tabs\s*\{[\s\S]*?padding-left:\s*32px/);
+});
+
+// ── 6. Skip SSH host fingerprint verification (one-time) ────────────────────
+
+test('connection form offers one-time skip SSH host fingerprint verification end-to-end', () => {
+  const html = read('public/app.html');
+  assert.match(html, /id="connSkipHostKey"/);
+  assert.doesNotMatch(html.match(/<input[^>]*id="connSkipHostKey"[^>]*>/)?.[0] || '', /\schecked\b/, 'checkbox must default unchecked');
+  assert.match(html, /id="connectOnceBtn"/);
+  assert.match(html, /服务器重装后指纹变了连不上时勾选/);
+
+  const appJs = read('public/app.js');
+  assert.match(appJs, /skipHostKeyVerify: effectiveSkip,/);
+  assert.match(appJs, /if \(\$\('#connSkipHostKey'\)\) \$\('#connSkipHostKey'\)\.checked = false;/);
+
+  const terminalJs = read('public/terminal.js');
+  assert.match(terminalJs, /skipHostKeyVerify: params\.skipHostKeyVerify === true/);
+
+  // Verify buildSSHConfig sets hostVerifier only when skipHostKeyVerify === true.
+  const server = read('server.js');
+  const cfgFn = extractFunction(server, 'buildSSHConfig');
+  const ctx = {
+    resolveSshKeyForConnection: (c) => c,
+    console: { info() {} },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(cfgFn + '\nthis.buildSSHConfig = buildSSHConfig;', ctx);
+  const base = { host: '1.2.3.4', username: 'root', port: 22, password: 'secret' };
+  assert.equal(ctx.buildSSHConfig({ ...base }).hostVerifier, undefined);
+  const hv = ctx.buildSSHConfig({ ...base, skipHostKeyVerify: true }).hostVerifier;
+  assert.equal(typeof hv, 'function');
+  assert.equal(hv(Buffer.from('any-key')), true, 'hostVerifier must accept any key when opted out');
+
+  assert.match(server, /conn\.skipHostKeyVerify = msg\.skipHostKeyVerify === true;/);
+});

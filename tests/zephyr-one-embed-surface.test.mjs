@@ -237,7 +237,7 @@ test('a markup change that defeats the transform throws instead of degrading', (
 
 test('server.js routes embedded page loads through the transform', () => {
     assert.match(SERVER_JS, /require\('\.\/zephyr-one-embed-surface'\)/);
-    assert.match(SERVER_JS, /applyEmbeddedSurface\(html\)/);
+    assert.match(SERVER_JS, /applyEmbeddedSurface\(html, bootAppearance\)/);
     // The old inline CSS-only injection must be gone, or it would shadow the
     // structural transform.
     assert.equal(

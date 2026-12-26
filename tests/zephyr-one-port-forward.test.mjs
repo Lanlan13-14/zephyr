@@ -34,6 +34,23 @@ let echoPort;
 const serverSide = new Set();
 const cleanups = [];
 
+function conn_forwardOut(conn, host, port, incoming) {
+    // Simulate an OpenSSH server's listener on remote -R: bridge the visitor
+    // socket to the client over a forwarded-tcpip channel using explicit writes
+    // and clean half-close propagation.
+    conn.forwardOut(host, port, incoming.remoteAddress || '127.0.0.1', incoming.remotePort || 12345, (err, ch) => {
+        if (err) { incoming.destroy(); return; }
+        ch.on('error', () => {});
+        incoming.on('error', () => {});
+        ch.once('close', () => { try { incoming.destroy(); } catch {} });
+        incoming.once('close', () => { try { ch.destroy(); } catch {} });
+        incoming.on('data', (chunk) => { try { ch.write(chunk); } catch {} });
+        ch.on('data', (chunk) => { try { incoming.write(chunk); } catch {} });
+        incoming.on('end', () => { try { ch.end(); } catch {} });
+        ch.on('end', () => { try { incoming.end(); } catch {} });
+    });
+}
+
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 
 async function freePort() {
@@ -50,6 +67,33 @@ before(async () => {
         client.on('error', () => {});
         client.on('close', () => serverSide.delete(client));
         client.on('authentication', (ctx) => ctx.accept());
+        const reverseBinds = new Map();
+        client.on('request', (accept, reject, name, info) => {
+            if (name === 'tcpip-forward') {
+                const host = info.bindAddr || '127.0.0.1';
+                const port = Number(info.bindPort || 0);
+                const listener = net.createServer({ allowHalfOpen: true }, (incoming) => {
+                    conn_forwardOut(client, host, port, incoming);
+                });
+                listener.listen(port, host, () => {
+                    reverseBinds.set(`${host}:${port}`, { listener, key: `${host}:${port}` });
+                    accept && accept(port);
+                });
+                return;
+            }
+            if (name === 'cancel-tcpip-forward') {
+                const key = `${info.bindAddr || '127.0.0.1'}:${info.bindPort}`;
+                const item = reverseBinds.get(key);
+                if (item) { item.listener.close(); reverseBinds.delete(key); }
+                accept && accept();
+                return;
+            }
+            accept && accept();
+        });
+        client.on('close', () => {
+            for (const item of reverseBinds.values()) item.listener.close();
+            reverseBinds.clear();
+        });
         client.on('ready', () => {
             client.on('tcpip', (accept, reject, info) => {
                 const upstream = net.connect({ host: info.destIP, port: info.destPort, allowHalfOpen: true });
@@ -477,4 +521,44 @@ test('the feature stays inside the One-only modules', () => {
     for (const file of ['server.js', 'public/terminal.html', 'public/terminal.js', 'public/app.html']) {
         assert.doesNotMatch(fs.readFileSync(path.join(root, file), 'utf8'), /one-port-forward|one\/port-forwards/, file);
     }
+});
+
+test('remote forwarding (-R): server port reaches the local machine and is released on stop', async () => {
+    const instantEcho = net.createServer({ allowHalfOpen: true }, (sock) => {
+        sock.on('data', (chunk) => sock.end('LOCAL:' + chunk.toString()));
+    });
+    await new Promise((resolve) => instantEcho.listen(0, '127.0.0.1', resolve));
+    const instantPort = instantEcho.address().port;
+    const session = await openSession();
+    const { manager } = managerFor(session);
+    const remotePort = await freePort();
+    const snap = await manager.create(session.id, USER, {
+        mode: 'R',
+        listenHost: '127.0.0.1',
+        listenPort: remotePort,
+        targetHost: '127.0.0.1',
+        targetPort: instantPort,
+        note: 'expose my pc',
+    });
+    assert.equal(snap.mode, 'R');
+    assert.equal(snap.state, 'active');
+    try {
+        const reply = await new Promise((resolve, reject) => {
+            const visitor = net.connect({ host: '127.0.0.1', port: remotePort });
+            const chunks = [];
+            visitor.on('data', (chunk) => { chunks.push(chunk); visitor.end(); });
+            visitor.once('error', reject);
+            visitor.once('close', () => resolve(Buffer.concat(chunks)));
+            visitor.once('connect', () => visitor.write('from-server-visitor'));
+            setTimeout(() => reject(new Error('remote forward reply timeout')), 4000).unref();
+        });
+        assert.equal(reply.toString(), 'LOCAL:from-server-visitor');
+    } finally {
+        await manager.stop(session.id, USER, snap.id);
+    }
+
+    assert.equal(await canConnect(remotePort), false, 'server port must be released after stop');
+    instantEcho.close();
+    assert.equal(parseRule({ ...valid, mode: 'R' }).mode, 'R');
+    assert.throws(() => parseRule({ ...valid, mode: 'X' }), { code: 'invalid_mode' });
 });

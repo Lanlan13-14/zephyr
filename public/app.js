@@ -4,14 +4,14 @@ import { reduceParentKeyboardMessage } from './ssh-keyboard/bridge.js?v=20260723
 import { applyZephyrColorScheme, DEFAULT_CUSTOM_THEME_COLORS, normalizeCustomThemeColors, zephyrBrandIconHtml, zephyrDefaultBrandName, zephyrFaviconHref, zephyrResolveBrandName } from './theme-runtime.js?v=20260810-one-brand2';
 import { createNotesController } from './notes.js?v=20261028-ui132';
 import { renderMarkdown as renderMarkdownCore, renderInlineMarkdown as renderInlineMarkdownCore } from './markdown.js?v=20260720-notes-md1';
-import { t, initI18n, setLocale, getLocale, applyDomI18n, onLocaleChange, formatDateTime } from './i18n/runtime.js?v=20261225-ui42';
+import { t, initI18n, setLocale, getLocale, applyDomI18n, onLocaleChange, formatDateTime } from './i18n/runtime.js?v=20261226-ui43';
 import { localizeActivityMessage } from './activity-i18n.js?v=20261028-ui132';
 import { attachDesktopPanelPin } from './panel-pin.js?v=20261028-ui132';
-import { createRemoteExecTools } from './remote-exec-tools.js?v=20261225-ui42';
-import { createTerminalShortcutSettings } from './terminal-shortcut-settings.js?v=20261225-ui42';
-import { encodeShortcutKeys } from './terminal-shortcuts.js?v=20261225-ui42';
-import { createRemoteToolDispatcher } from './remote-exec-tool-dispatch.js?v=20261225-ui42';
-import { createBatchExecutionBridge } from './ai-batch-execution-bridge.js?v=20261225-ui42';
+import { createRemoteExecTools } from './remote-exec-tools.js?v=20261226-ui43';
+import { createTerminalShortcutSettings } from './terminal-shortcut-settings.js?v=20261226-ui43';
+import { encodeShortcutKeys } from './terminal-shortcuts.js?v=20261226-ui43';
+import { createRemoteToolDispatcher } from './remote-exec-tool-dispatch.js?v=20261226-ui43';
+import { createBatchExecutionBridge } from './ai-batch-execution-bridge.js?v=20261226-ui43';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -675,7 +675,7 @@ function ensureToastMotion() {
                 }
             }
         } catch { /* TDZ */ }
-        const mod = await import('./vendor/zephyr-motion/index.js?v=20261225-ui42');
+        const mod = await import('./vendor/zephyr-motion/index.js?v=20261226-ui43');
         const Motion = mod?.Motion || window.Motion;
         if (!Motion?.toastPush) throw new Error('Motion.toastPush unavailable');
         try { await Motion.init({ capacity: 256 }); } catch {}
@@ -3004,6 +3004,7 @@ function applySwitchViewCore(name, { enteringAnimated = false } = {}) {
         try {
             renderRemoteServers();
             renderRemoteWorkspace({ animateAvoidance: false });
+            ensureRemoteStageTabsScrollControls();
             stabilizeRemoteWorkspaceFrames('switch-view-remote', { focus: true });
         } catch (_) {}
     }
@@ -4830,10 +4831,12 @@ function prepareConnectionModalForm(conn = null, options = {}) {
     setConnectionTestLatency();
     $('#connName').value = conn?.name || ''; $('#connProtocol').value = conn?.protocol || 'SSH'; $('#connHost').value = conn?.host || ''; $('#connPort').value = conn?.port || ($('#connProtocol').value === 'RDP' ? 3389 : $('#connProtocol').value === 'VNC' ? 5900 : $('#connProtocol').value === 'TELNET' ? 23 : 22); $('#connUsername').value = conn?.username || '';
     if ($('#connEncoding')) $('#connEncoding').value = conn?.encoding || 'utf-8';
+    if ($('#connSkipHostKey')) $('#connSkipHostKey').checked = false;
     renderSshKeyOptions(conn?.sshKeyId || '');
     $('#connTags').value = (conn?.tags || []).join(', '); setRouteMode(conn?.connectionMode || 'direct', conn?.connectionMode === 'jump' ? (conn?.jumpHostIds || (conn?.jumpHostId ? [conn.jumpHostId] : [])) : (conn?.proxyId || ''));
     if ($('#connIcon')) $('#connIcon').value = conn?.icon || 'auto';
     $('#connPassword').type = 'password'; applyPasswordRevealIcon($('#toggleConnPassword'), false);
+    $('#connectionHostKeyGroup')?.classList.toggle('force-hidden', protocol !== 'SSH');
     // Transient credentials must never be written as a readable DOM value.
     if (connectionModalMode === 'transient' && conn?.hasTransientCredential) {
         $('#connPassword').value = '';
@@ -5114,7 +5117,8 @@ function connectionPayload({ forTest = false } = {}) {
     const proxyId = mode === 'proxy' ? ($('#connRoute')?.value || '') : '';
     const jumpHostIds = mode === 'jump' ? [...new Set($$('#jumpRouteList [data-jump-route-select]').map((el) => el.value).filter(Boolean))] : [];
     const defaultPort = protocol === 'RDP' ? 3389 : protocol === 'VNC' ? 5900 : protocol === 'TELNET' ? 23 : 22;
-    const payload = { name: $('#connName').value.trim(), protocol, host: $('#connHost').value.trim(), port: Number($('#connPort').value) || defaultPort, username: $('#connUsername').value.trim(), sshKeyId: protocol === 'SSH' ? ($('#connSshKey')?.value || '') : '', icon: $('#connIcon')?.value || 'auto', password: $('#connPassword').value, privateKey: protocol === 'SSH' ? $('#connPrivateKey').value : '', remark: $('#connRemark').value, tags: parseTags($('#connTags').value), connectionMode: mode, proxyId: mode === 'proxy' ? proxyId : '', jumpHostId: mode === 'jump' ? (jumpHostIds[0] || '') : '', jumpHostIds, shareWithUsers: !!$('#connShareUsers')?.checked, shareWithAdmins: !!$('#connShareAdmins')?.checked };
+    const payload = { name: $('#connName').value.trim(), protocol, host: $('#connHost').value.trim(), port: Number($('#connPort').value) || defaultPort, username: $('#connUsername').value.trim(), sshKeyId: protocol === 'SSH' ? ($('#connSshKey')?.value || '') : '', icon: $('#connIcon')?.value || 'auto', password: $('#connPassword').value, privateKey: protocol === 'SSH' ? $('#connPrivateKey').value : '', remark: $('#connRemark').value, tags: parseTags($('#connTags').value), connectionMode: mode, proxyId: mode === 'proxy' ? proxyId : '', jumpHostId: mode === 'jump' ? (jumpHostIds[0] || '') : '', jumpHostIds, skipHostKeyVerify: !!$('#connSkipHostKey')?.checked, shareWithUsers: !!$('#connShareUsers')?.checked, shareWithAdmins: !!$('#connShareAdmins')?.checked };
+    if (protocol !== 'SSH') { payload.skipHostKeyVerify = false; }
     if (protocol === 'TELNET') {
         payload.encoding = String($('#connEncoding')?.value || 'utf-8');
         payload.sshKeyId = '';
@@ -5157,13 +5161,26 @@ async function saveConnection(e) {
      * "前端异步错误" and hides the reason the server actually gave. */
     try {
         assertConnectionRouteComplete(payload);
+        let savedConnId = editingId || '';
         if (editingId) await api(`/api/connections/${editingId}`, { method: 'PUT', body: JSON.stringify(payload) });
-        else await api('/api/connections', { method: 'POST', body: JSON.stringify(payload) });
+        else { const created = await api('/api/connections', { method: 'POST', body: JSON.stringify(payload) }); savedConnId = created?.connection?.id || ''; }
+        window.__lastSavedConnectionId = savedConnId;
     } catch (err) {
         console.warn('[route-ui]', 'connection save failed', { editingId, mode: payload.connectionMode, code: err?.code || '', status: err?.status || 0 });
         toast(err?.message || t('保存失败'));
         return;
     }
+    try {
+        const savedId = editingId || window.__lastSavedConnectionId || '';
+        if (payload.skipHostKeyVerify && savedId) {
+            sessionStorage.setItem('zephyr.nextSkipHostKey.connectionId', String(savedId));
+            sessionStorage.setItem('zephyr.nextSkipHostKey.value', '1');
+        } else {
+            sessionStorage.removeItem('zephyr.nextSkipHostKey.connectionId');
+            sessionStorage.removeItem('zephyr.nextSkipHostKey.value');
+        }
+    } catch {}
+    if ($('#connSkipHostKey')) $('#connSkipHostKey').checked = false;
     closeModal();
     toast(t('连接已保存'));
     await loadConnections();
@@ -5273,6 +5290,7 @@ async function openEphemeralSession(payload) {
         const tabId = await openConnection(connId, {
             skipConnectionsReload: true,
             forceNew: true,
+            skipHostKeyVerify: payload.skipHostKeyVerify === true,
         });
         const tab = terminalTabs.find((t) => t.id === tabId);
         if (tab) {
@@ -5518,6 +5536,18 @@ function rollbackLocallyMountedCardFlipTab(tabId) {
 }
 
 async function openConnection(id, options = {}) {
+    // Consume one-shot "skip host fingerprint check" intent for the next single connection.
+    let effectiveSkip = options.skipHostKeyVerify === true;
+    if (!effectiveSkip) {
+        try {
+            const pendingId = sessionStorage.getItem('zephyr.nextSkipHostKey.connectionId');
+            if (pendingId && String(pendingId) === String(id)) {
+                effectiveSkip = sessionStorage.getItem('zephyr.nextSkipHostKey.value') === '1';
+                sessionStorage.removeItem('zephyr.nextSkipHostKey.connectionId');
+                sessionStorage.removeItem('zephyr.nextSkipHostKey.value');
+            }
+        } catch {}
+    }
     const data = await api(`/api/connections/${id}/open`, { method: 'POST' }); const c = data.connection;
     const protocol = String(c.protocol || 'SSH').toUpperCase();
     /* 后端在 SSH 建连时探测远端系统并可能回写了 icon（auto/probed → 实际系统）。
@@ -5558,6 +5588,7 @@ async function openConnection(id, options = {}) {
         const page = protocol === 'TELNET' ? 'telnet-terminal' : 'terminal';
         const sshParams = {
             connectionId: c.id,
+            skipHostKeyVerify: effectiveSkip,
             host: c.host,
             port: c.port,
             username: c.username,
@@ -6601,12 +6632,12 @@ function createTerminalWindowElement(session) {
         frame.dataset.frame = session.id;
         const frameTheme = getPreferredTheme();
         frame.src = session.page === 'rdp'
-            ? `/rdp.html?embed=1&v=20261225-ui42&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
+            ? `/rdp.html?embed=1&v=20261226-ui43&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
             : session.page === 'novnc'
-                ? `/novnc.html?embed=1&v=20261225-ui42&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
+                ? `/novnc.html?embed=1&v=20261226-ui43&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
                 : session.page === 'telnet-terminal'
-                    ? `/telnet-terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261225-ui42`
-                    : `/terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261225-ui42`;
+                    ? `/telnet-terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261226-ui43`
+                    : `/terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261226-ui43`;
         frame.allow = 'fullscreen; virtual-keyboard; clipboard-read; clipboard-write';
         frame.addEventListener('load', () => {
             try {
@@ -15558,7 +15589,7 @@ function alignRemoteStageTabInBar(tabsEl, button, behavior = 'smooth') {
     const cRect = tabsEl.getBoundingClientRect();
     const bRect = button.getBoundingClientRect();
     if (!cRect.width || !bRect.width) return;
-    const pad = 8;
+    const pad = tabsEl.classList.contains('remote-has-overflow') ? 38 : 8;
     let delta = 0;
     if (bRect.left < cRect.left + pad) delta = bRect.left - cRect.left - pad;
     else if (bRect.right > cRect.right - pad) delta = bRect.right - cRect.right + pad;
@@ -16041,7 +16072,7 @@ function createRemoteExecWindowElement(session) {
     frame.dataset.frame = session.id;
     frame.title = remoteExecLabel(session);
     frame.allow = 'fullscreen; virtual-keyboard; clipboard-read; clipboard-write';
-    frame.src = `/terminal.html?embed=1&lite=1&tabId=${encodeURIComponent(session.id)}&sessionId=${encodeURIComponent(session.sessionId)}&v=20261225-ui42`;
+    frame.src = `/terminal.html?embed=1&lite=1&tabId=${encodeURIComponent(session.id)}&sessionId=${encodeURIComponent(session.sessionId)}&v=20261226-ui43`;
     frame.addEventListener('load', () => initializeRemoteExecFrame(session));
     session.frame = frame;
     session.element = article;
@@ -16137,6 +16168,7 @@ function renderRemoteWorkspace({ animateAvoidance = true, beforeRects = null } =
         if (focusedId) [...tabs.children].find((node) => node.dataset.remoteTab === focusedId)?.focus();
     }
     syncRemoteServerSelection();
+    document.getElementById('remoteStageTabs')?._syncStageScrollArrows?.();
     const broadcast = document.getElementById('remoteBroadcastToggleBtn');
     broadcast?.setAttribute('aria-pressed', String(remoteBroadcastInputActive));
     broadcast?.classList.toggle('active', remoteBroadcastInputActive);
@@ -16610,10 +16642,131 @@ function ensureTerminalShortcutSettings() {
     return terminalShortcutSettings;
 }
 
+function ensureRemoteStageTabsScrollControls() {
+    const tabsEl = document.getElementById('remoteStageTabs');
+    const toolbar = tabsEl?.parentElement || document.getElementById('remoteStageToolbar');
+    if (!tabsEl || !toolbar) return null;
+
+    let leftBtn = toolbar.querySelector(':scope > .topbar-scroll-btn.left');
+    let rightBtn = toolbar.querySelector(':scope > .topbar-scroll-btn.right');
+    if (!leftBtn) {
+        leftBtn = document.createElement('button');
+        leftBtn.type = 'button';
+        leftBtn.className = 'topbar-scroll-btn left';
+        leftBtn.title = t('向左滚动'); leftBtn.setAttribute('aria-label', t('向左滚动'));
+        leftBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>';
+        toolbar.appendChild(leftBtn);
+    }
+    if (!rightBtn) {
+        rightBtn = document.createElement('button');
+        rightBtn.type = 'button';
+        rightBtn.className = 'topbar-scroll-btn right';
+        rightBtn.title = t('向右滚动'); rightBtn.setAttribute('aria-label', t('向右滚动'));
+        rightBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
+        toolbar.appendChild(rightBtn);
+    }
+
+    const syncArrows = () => {
+        const maxScroll = Math.max(0, tabsEl.scrollWidth - tabsEl.clientWidth);
+        const sl = tabsEl.scrollLeft;
+        const overflow = maxScroll > 3;
+        toolbar.classList.toggle('remote-has-overflow', overflow);
+        leftBtn.classList.toggle('visible', overflow && sl > 3);
+        rightBtn.classList.toggle('visible', overflow && sl < maxScroll - 3);
+        const offT = tabsEl.offsetTop || 0;
+        const offH = tabsEl.offsetHeight || 32;
+        const btnT = offT + Math.max(0, Math.round((offH - 28) / 2));
+        leftBtn.style.left = '12px';
+        leftBtn.style.top = `${btnT}px`;
+        rightBtn.style.right = '12px';
+        rightBtn.style.left = 'auto';
+        rightBtn.style.top = `${btnT}px`;
+    };
+
+    if (!tabsEl.dataset.scrollArrowsBound) {
+        tabsEl.dataset.scrollArrowsBound = '1';
+        const scrollByStep = (dir) => {
+            const step = Math.max(120, Math.round(tabsEl.clientWidth * 0.65)) * dir;
+            tabsEl.scrollBy({ left: step, behavior: 'smooth' });
+            setTimeout(syncArrows, 60);
+            setTimeout(syncArrows, 260);
+            syncArrows();
+        };
+        leftBtn.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); scrollByStep(-1); });
+        rightBtn.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); scrollByStep(1); });
+
+        tabsEl.addEventListener('scroll', syncArrows, { passive: true });
+        window.addEventListener('resize', syncArrows, { passive: true });
+        // Mouse wheel: convert vertical wheel to horizontal tab scrolling.
+        tabsEl.addEventListener('wheel', (ev) => {
+            if (tabsEl.scrollWidth <= tabsEl.clientWidth + 2) return;
+            const delta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
+            if (!delta) return;
+            ev.preventDefault();
+            tabsEl.scrollLeft += delta;
+            syncArrows();
+        }, { passive: false });
+
+        // Pointer grab-and-pan with 5px hysteresis so normal tab clicks still fire.
+        let dragState = null;
+        let suppressNextClick = false;
+        tabsEl.addEventListener('pointerdown', (ev) => {
+            if (ev.button != null && ev.button !== 0) return;
+            if (tabsEl.scrollWidth <= tabsEl.clientWidth + 2) return;
+            dragState = { pointerId: ev.pointerId, startX: ev.clientX, startScrollLeft: tabsEl.scrollLeft, moved: false };
+        }, true);
+        window.addEventListener('pointermove', (ev) => {
+            if (!dragState || ev.pointerId !== dragState.pointerId) return;
+            const dx = ev.clientX - dragState.startX;
+            if (!dragState.moved && Math.abs(dx) > 5) {
+                dragState.moved = true;
+                tabsEl.classList.add('is-dragging-scroll');
+            }
+            if (dragState.moved) {
+                tabsEl.scrollLeft = dragState.startScrollLeft - dx;
+                syncArrows();
+            }
+        }, { passive: true });
+        const endDrag = (ev) => {
+            if (!dragState || (ev && ev.pointerId != null && ev.pointerId !== dragState.pointerId)) return;
+            if (dragState.moved) {
+                suppressNextClick = true;
+                setTimeout(() => { suppressNextClick = false; }, 80);
+            }
+            tabsEl.classList.remove('is-dragging-scroll');
+            dragState = null;
+        };
+        window.addEventListener('pointerup', endDrag, true);
+        window.addEventListener('pointercancel', endDrag, true);
+        tabsEl.addEventListener('click', (ev) => {
+            if (!suppressNextClick) return;
+            suppressNextClick = false;
+            ev.preventDefault();
+            ev.stopPropagation();
+            ev.stopImmediatePropagation();
+        }, true);
+
+        if (typeof ResizeObserver !== 'undefined') {
+            const ro = new ResizeObserver(() => syncArrows());
+            ro.observe(tabsEl);
+            ro.observe(toolbar);
+        }
+        if (typeof MutationObserver !== 'undefined') {
+            const mo = new MutationObserver(() => requestAnimationFrame(syncArrows));
+            mo.observe(tabsEl, { childList: true, characterData: true, subtree: true });
+        }
+        tabsEl._syncStageScrollArrows = syncArrows;
+    }
+    syncArrows();
+    requestAnimationFrame(syncArrows);
+    return { leftBtn, rightBtn, syncArrows };
+}
+
 function bindRemoteWorkspaceEvents() {
     if (remoteWorkspaceBound || !document.getElementById('remoteWorkspace')) return;
     remoteWorkspaceBound = true;
     ensureRemoteExecTools();
+    ensureRemoteStageTabsScrollControls();
     document.getElementById('remoteServerList')?.addEventListener('change', (event) => {
         const input = event.target.closest?.('input[type="checkbox"]');
         if (!input) return;
@@ -18024,7 +18177,7 @@ const sshKeyMotion = {
     _pressBound: false,
     _ensure() {
         if (this.engine || this.failed) return Promise.resolve(this.engine);
-        return import('./vendor/zephyr-motion/index.js?v=20261225-ui42')
+        return import('./vendor/zephyr-motion/index.js?v=20261226-ui43')
             .then(async (mod) => {
                 const Motion = mod?.Motion || window.Motion;
                 if (!Motion) throw new Error('Motion missing from zephyr-motion module');
@@ -18358,7 +18511,26 @@ function bindEvents() {
         if (!btn) return;
         handleAdminAction(btn.dataset.adminAction, btn.dataset.userId);
     });
-    $('#addConnectionBtn').addEventListener('click', (e) => openModal(null, e.currentTarget, { mode: 'create', source: 'dashboard' })); $('#closeModalBtn').addEventListener('click', closeModal); $('#cancelModalBtn').addEventListener('click', closeModal); $('#toggleConnPassword').addEventListener('click', () => { const el = $('#connPassword'); el.type = el.type === 'password' ? 'text' : 'password'; applyPasswordRevealIcon($('#toggleConnPassword'), el.type === 'text'); }); $('#revealConnSecrets').addEventListener('click', () => revealConnectionSecrets().catch((err) => toast(err.message))); $$('.route-type-tab').forEach((btn) => btn.addEventListener('click', () => setRouteMode($('#connMode').value === btn.dataset.routeMode ? 'direct' : btn.dataset.routeMode))); $('#addJumpRouteBtn').addEventListener('click', addJumpRouteRow); $('#jumpRouteList').addEventListener('click', (e) => { if (!e.target.closest?.('[data-remove-jump-route]')) return; const ids = $$('#jumpRouteList [data-jump-route-select]').filter((el) => !el.closest('[data-jump-route-row]').contains(e.target)).map((el) => el.value).filter(Boolean); renderJumpRouteRows(ids); }); $('#testConnectionBtn').addEventListener('click', testConnection); $('#connectTransientBtn')?.addEventListener('click', () => connectTransient().catch((err) => toast(err.message)));
+    $('#addConnectionBtn').addEventListener('click', (e) => openModal(null, e.currentTarget, { mode: 'create', source: 'dashboard' })); $('#closeModalBtn').addEventListener('click', closeModal); $('#cancelModalBtn').addEventListener('click', closeModal); $('#toggleConnPassword').addEventListener('click', () => { const el = $('#connPassword'); el.type = el.type === 'password' ? 'text' : 'password'; applyPasswordRevealIcon($('#toggleConnPassword'), el.type === 'text'); }); $('#revealConnSecrets').addEventListener('click', () => revealConnectionSecrets().catch((err) => toast(err.message))); $$('.route-type-tab').forEach((btn) => btn.addEventListener('click', () => setRouteMode($('#connMode').value === btn.dataset.routeMode ? 'direct' : btn.dataset.routeMode))); $('#addJumpRouteBtn').addEventListener('click', addJumpRouteRow); $('#jumpRouteList').addEventListener('click', (e) => { if (!e.target.closest?.('[data-remove-jump-route]')) return; const ids = $$('#jumpRouteList [data-jump-route-select]').filter((el) => !el.closest('[data-jump-route-row]').contains(e.target)).map((el) => el.value).filter(Boolean); renderJumpRouteRows(ids); }); $('#testConnectionBtn').addEventListener('click', testConnection); $('#connectOnceBtn')?.addEventListener('click', async () => {
+        const btn = $('#connectOnceBtn');
+        if (btn.disabled) return;
+        btn.disabled = true;
+        const oldText = btn.textContent;
+        btn.textContent = t('正在连接…');
+        try {
+            const payload = connectionPayload({ forTest: true });
+            assertConnectionRouteComplete(payload);
+            await openEphemeralSession({ ...payload, skipHostKeyVerify: !!$('#connSkipHostKey')?.checked });
+            if ($('#connSkipHostKey')) $('#connSkipHostKey').checked = false;
+            closeModal();
+            toast(t('正在建立连接…'));
+        } catch (err) {
+            toast(err.message || t('连接失败'));
+        } finally {
+            btn.disabled = false;
+            btn.textContent = oldText || t('直接连接一次');
+        }
+    }); $('#connectTransientBtn')?.addEventListener('click', () => connectTransient().catch((err) => toast(err.message)));
     $('#connEphemeral')?.addEventListener('change', applyEphemeralToggleFromUi);
     $('#connProtocol').addEventListener('change', () => updateProtocolFields({ preservePort: false }));
     $('#rdpTouchMode')?.addEventListener('change', updateRdpTouchSettingsUi);
@@ -19080,7 +19252,7 @@ async function restoreLastWorkspace() {
         /* A leftover lastView / early-view paint must not survive a closed
          * persistence toggle. Land on the chosen startup view, or the dashboard. */
         const home = availableView(window.ZephyrDisplayPrefs.homeView());
-        if (currentAppView !== home) switchView(home);
+        if (currentAppView !== home) switchView(home, { instant: true });
         document.documentElement.removeAttribute('data-early-view');
         return;
     }
@@ -19108,7 +19280,7 @@ async function restoreLastWorkspace() {
             && (allowedView === 'terminal' || savedTabs.some((t) => t.active));
         // Switch view first so the user lands on the terminal shell immediately,
         // then re-attach sessions underneath (with history replay).
-        if (preferTerminal) switchView('terminal');
+        if (preferTerminal) switchView('terminal', { instant: true });
         const snapshots = readTerminalSnapshots();
         const opened = new Map();
         const restoreTab = async (saved) => {
@@ -19161,7 +19333,7 @@ async function restoreLastWorkspace() {
         if (savedTerminal.splitY) terminalWorkspace?.style.setProperty('--workspace-split-y', savedTerminal.splitY);
         terminalSmartbarSide = savedTerminal.smartbarSide || terminalSmartbarSide;
         const restoredView = launchView || (preferTerminal && terminalTabs.length ? 'terminal' : allowedView);
-        switchView(restoredView);
+        switchView(restoredView, { instant: true });
         if (restoredView === 'terminal') setTerminalSmartbarOpen(!!savedTerminal.smartbarOpen);
 
         if (restoredView === 'settings') {
