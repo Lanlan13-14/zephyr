@@ -9118,8 +9118,8 @@ async function sendEmbeddedAppPage(req, res, next) {
          * shell forwards it on localAppUrl() as query params or core reads the
          * file via ZEPHYR_DATA_DIR parent; query params avoid FS coupling. */
         const bootAppearance = {
-            theme: String(req.query.launchTheme || '').trim(),
-            palette: String(req.query.launchPalette || '').trim(),
+            theme: String(req.query.launchTheme || process.env.ZEPHYR_ONE_LAUNCH_THEME || '').trim(),
+            palette: String(req.query.launchPalette || process.env.ZEPHYR_ONE_LAUNCH_PALETTE || '').trim(),
         };
         const { html: out } = applyEmbeddedSurface(html, bootAppearance);
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');

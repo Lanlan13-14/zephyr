@@ -48,7 +48,7 @@ test('One startup and appearance save paths synchronize the native theme', () =>
   assert.ok((app.match(/syncOneLaunchAppearance\(appearance\);/g) || []).length >= 1);
   assert.match(app, /await savePersonalSettings\(\{ appearance: patch \}\);[\s\S]{0,120}?syncOneLaunchAppearance\(\);/);
   const mainElectron = read('zephyr_one/electron/main.mjs');
-  assert.match(mainElectron, /localAppUrl\(readLaunchAppearance\(app\.getPath\('userData'\)\)\)/);
+  assert.match(mainElectron, /const target = localAppUrl\(\);/);
   assert.match(read('zephyr-one-embed-surface.js'), /injectFirstFrameTheme\(html, appearance\)/);
 });
 

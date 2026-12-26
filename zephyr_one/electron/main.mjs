@@ -295,7 +295,7 @@ async function openProductWindow() {
     await oneSession.cookies.remove(cookie.url, cookie.name);
   } catch { /* first launch has nothing to remove */ }
   await oneSession.cookies.set(cookie);
-  const target = localAppUrl(readLaunchAppearance(app.getPath('userData')));
+  const target = localAppUrl();
   try {
     const health = await fetch(`${info.baseUrl.replace(/\/+$/, '')}/healthz`);
     const body = health.ok ? await health.json() : {};
