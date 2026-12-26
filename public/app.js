@@ -4,14 +4,14 @@ import { reduceParentKeyboardMessage } from './ssh-keyboard/bridge.js?v=20260723
 import { applyZephyrColorScheme, DEFAULT_CUSTOM_THEME_COLORS, normalizeCustomThemeColors, zephyrBrandIconHtml, zephyrDefaultBrandName, zephyrFaviconHref, zephyrResolveBrandName } from './theme-runtime.js?v=20260810-one-brand2';
 import { createNotesController } from './notes.js?v=20261028-ui132';
 import { renderMarkdown as renderMarkdownCore, renderInlineMarkdown as renderInlineMarkdownCore } from './markdown.js?v=20260720-notes-md1';
-import { t, initI18n, setLocale, getLocale, applyDomI18n, onLocaleChange, formatDateTime } from './i18n/runtime.js?v=20261226-ui47';
+import { t, initI18n, setLocale, getLocale, applyDomI18n, onLocaleChange, formatDateTime } from './i18n/runtime.js?v=20261226-ui48';
 import { localizeActivityMessage } from './activity-i18n.js?v=20261028-ui132';
 import { attachDesktopPanelPin } from './panel-pin.js?v=20261028-ui132';
-import { createRemoteExecTools } from './remote-exec-tools.js?v=20261226-ui47';
-import { createTerminalShortcutSettings } from './terminal-shortcut-settings.js?v=20261226-ui47';
-import { encodeShortcutKeys } from './terminal-shortcuts.js?v=20261226-ui47';
-import { createRemoteToolDispatcher } from './remote-exec-tool-dispatch.js?v=20261226-ui47';
-import { createBatchExecutionBridge } from './ai-batch-execution-bridge.js?v=20261226-ui47';
+import { createRemoteExecTools } from './remote-exec-tools.js?v=20261226-ui48';
+import { createTerminalShortcutSettings } from './terminal-shortcut-settings.js?v=20261226-ui48';
+import { encodeShortcutKeys } from './terminal-shortcuts.js?v=20261226-ui48';
+import { createRemoteToolDispatcher } from './remote-exec-tool-dispatch.js?v=20261226-ui48';
+import { createBatchExecutionBridge } from './ai-batch-execution-bridge.js?v=20261226-ui48';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -675,7 +675,7 @@ function ensureToastMotion() {
                 }
             }
         } catch { /* TDZ */ }
-        const mod = await import('./vendor/zephyr-motion/index.js?v=20261226-ui47');
+        const mod = await import('./vendor/zephyr-motion/index.js?v=20261226-ui48');
         const Motion = mod?.Motion || window.Motion;
         if (!Motion?.toastPush) throw new Error('Motion.toastPush unavailable');
         try { await Motion.init({ capacity: 256 }); } catch {}
@@ -6632,12 +6632,12 @@ function createTerminalWindowElement(session) {
         frame.dataset.frame = session.id;
         const frameTheme = getPreferredTheme();
         frame.src = session.page === 'rdp'
-            ? `/rdp.html?embed=1&v=20261226-ui47&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
+            ? `/rdp.html?embed=1&v=20261226-ui48&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
             : session.page === 'novnc'
-                ? `/novnc.html?embed=1&v=20261226-ui47&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
+                ? `/novnc.html?embed=1&v=20261226-ui48&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
                 : session.page === 'telnet-terminal'
-                    ? `/telnet-terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261226-ui47`
-                    : `/terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261226-ui47`;
+                    ? `/telnet-terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261226-ui48`
+                    : `/terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261226-ui48`;
         frame.allow = 'fullscreen; virtual-keyboard; clipboard-read; clipboard-write';
         frame.addEventListener('load', () => {
             try {
@@ -15589,7 +15589,7 @@ function alignRemoteStageTabInBar(tabsEl, button, behavior = 'smooth') {
     const cRect = tabsEl.getBoundingClientRect();
     const bRect = button.getBoundingClientRect();
     if (!cRect.width || !bRect.width) return;
-    const pad = tabsEl.classList.contains('remote-has-overflow') ? 38 : 8;
+    const pad = 8;
     let delta = 0;
     if (bRect.left < cRect.left + pad) delta = bRect.left - cRect.left - pad;
     else if (bRect.right > cRect.right - pad) delta = bRect.right - cRect.right + pad;
@@ -16072,7 +16072,7 @@ function createRemoteExecWindowElement(session) {
     frame.dataset.frame = session.id;
     frame.title = remoteExecLabel(session);
     frame.allow = 'fullscreen; virtual-keyboard; clipboard-read; clipboard-write';
-    frame.src = `/terminal.html?embed=1&lite=1&tabId=${encodeURIComponent(session.id)}&sessionId=${encodeURIComponent(session.sessionId)}&v=20261226-ui47`;
+    frame.src = `/terminal.html?embed=1&lite=1&tabId=${encodeURIComponent(session.id)}&sessionId=${encodeURIComponent(session.sessionId)}&v=20261226-ui48`;
     frame.addEventListener('load', () => initializeRemoteExecFrame(session));
     session.frame = frame;
     session.element = article;
@@ -16647,16 +16647,27 @@ function ensureRemoteStageTabsScrollControls() {
     const tabsEl = document.getElementById('remoteStageTabs');
     const toolbar = tabsEl?.parentElement || document.getElementById('remoteStageToolbar');
     if (!tabsEl || !toolbar) return null;
+    const actions = toolbar.querySelector(':scope > .remote-stage-actions');
 
-    let leftBtn = toolbar.querySelector(':scope > .topbar-scroll-btn.left');
-    let rightBtn = toolbar.querySelector(':scope > .topbar-scroll-btn.right');
+    // Group both arrows into a normal flex-flow wrapper placed immediately to
+    // the LEFT of the action buttons (同步输入 / 进入终端). Because it sits in
+    // normal flow rather than position:absolute, it can never overlap them.
+    let group = toolbar.querySelector(':scope > .remote-stage-arrows');
+    if (!group) {
+        group = document.createElement('div');
+        group.className = 'remote-stage-arrows';
+        if (actions) actions.before(group);
+        else toolbar.appendChild(group);
+    }
+    let leftBtn = group.querySelector('.topbar-scroll-btn.left');
+    let rightBtn = group.querySelector('.topbar-scroll-btn.right');
     if (!leftBtn) {
         leftBtn = document.createElement('button');
         leftBtn.type = 'button';
         leftBtn.className = 'topbar-scroll-btn left';
         leftBtn.title = t('向左滚动'); leftBtn.setAttribute('aria-label', t('向左滚动'));
         leftBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>';
-        toolbar.appendChild(leftBtn);
+        group.appendChild(leftBtn);
     }
     if (!rightBtn) {
         rightBtn = document.createElement('button');
@@ -16664,24 +16675,23 @@ function ensureRemoteStageTabsScrollControls() {
         rightBtn.className = 'topbar-scroll-btn right';
         rightBtn.title = t('向右滚动'); rightBtn.setAttribute('aria-label', t('向右滚动'));
         rightBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
-        toolbar.appendChild(rightBtn);
+        group.appendChild(rightBtn);
     }
+    // Always keep the group directly before .remote-stage-actions (left of 同步输入).
+    if (actions && group.nextElementSibling !== actions) actions.before(group);
 
     const syncArrows = () => {
         const maxScroll = Math.max(0, tabsEl.scrollWidth - tabsEl.clientWidth);
         const sl = tabsEl.scrollLeft;
         const overflow = maxScroll > 3;
+        // Show both arrows whenever the tab strip overflows; hide one at its end only if desired,
+        // but keeping both visible avoids layout jumps (buttons never move/cover).
+        group.classList.toggle('visible', overflow);
         toolbar.classList.toggle('remote-has-overflow', overflow);
-        leftBtn.classList.toggle('visible', overflow && sl > 3);
-        rightBtn.classList.toggle('visible', overflow && sl < maxScroll - 3);
-        const offT = tabsEl.offsetTop || 0;
-        const offH = tabsEl.offsetHeight || 32;
-        const btnT = offT + Math.max(0, Math.round((offH - 28) / 2));
-        leftBtn.style.left = '12px';
-        leftBtn.style.top = `${btnT}px`;
-        rightBtn.style.right = '12px';
-        rightBtn.style.left = 'auto';
-        rightBtn.style.top = `${btnT}px`;
+        leftBtn.classList.toggle('at-end', sl <= 3);
+        rightBtn.classList.toggle('at-end', sl >= maxScroll - 3);
+        leftBtn.disabled = sl <= 3;
+        rightBtn.disabled = sl >= maxScroll - 3;
     };
 
     if (!tabsEl.dataset.scrollArrowsBound) {
@@ -18178,7 +18188,7 @@ const sshKeyMotion = {
     _pressBound: false,
     _ensure() {
         if (this.engine || this.failed) return Promise.resolve(this.engine);
-        return import('./vendor/zephyr-motion/index.js?v=20261226-ui47')
+        return import('./vendor/zephyr-motion/index.js?v=20261226-ui48')
             .then(async (mod) => {
                 const Motion = mod?.Motion || window.Motion;
                 if (!Motion) throw new Error('Motion missing from zephyr-motion module');

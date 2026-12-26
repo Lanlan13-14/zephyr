@@ -158,11 +158,11 @@ test('remote stage tabs bar renders left/right overflow arrows matching terminal
   assert.match(appJs, /function ensureRemoteStageTabsScrollControls\(\)/);
   assert.match(appJs, /leftBtn\.className = 'topbar-scroll-btn left'/);
   assert.match(appJs, /rightBtn\.className = 'topbar-scroll-btn right'/);
-  assert.match(appJs, /leftBtn\.classList\.toggle\('visible', overflow && sl > 3\)/);
-  assert.match(appJs, /rightBtn\.classList\.toggle\('visible', overflow && sl < maxScroll - 3\)/);
+  assert.match(appJs, /group\.classList\.toggle\('visible', overflow\)/);
+  assert.match(appJs, /actions\.before\(group\)/);
   assert.match(appJs, /tabsEl\.scrollBy\(\{ left: step, behavior: 'smooth' \}\)/);
-  assert.match(css, /#remoteStageToolbar > \.topbar-scroll-btn\.visible\s*\{[\s\S]*?pointer-events:\s*auto/);
-  assert.match(css, /#remoteStageToolbar\.remote-has-overflow > \.remote-stage-tabs\s*\{[\s\S]*?padding-left:\s*32px/);
+  assert.match(css, /#remoteStageToolbar > \.remote-stage-arrows\.visible\s*\{\s*display:\s*inline-flex;\s*\}/);
+  assert.match(css, /#remoteStageToolbar > \.remote-stage-arrows[\s\S]*?flex:\s*0 0 auto\s*!important;/);
 });
 
 // ── 6. Skip SSH host fingerprint verification (one-time) ────────────────────
@@ -267,11 +267,16 @@ test('prepareConnectionModalForm and updateProtocolFields execute without Refere
   vm.runInContext(code, ctx, { timeout: 5000 });
 });
 
-test('batch stage promote button sits before sync input, and batch buttons use 7px radius (no capsules)', () => {
+test('stage buttons keep order sync input -> promote, scroll arrows sit left of sync input without overlapping', () => {
   const html = read('public/app.html');
   const iPro = html.indexOf('id="remotePromoteActiveBtn"');
   const iBc = html.indexOf('id="remoteBroadcastToggleBtn"');
-  assert.ok(iPro > 0 && iBc > iPro, 'remotePromoteActiveBtn must appear before remoteBroadcastToggleBtn in toolbar');
+  assert.ok(iBc > 0 && iPro > iBc, 'order in toolbar must be 同步输入 then 进入终端');
+  const appJsStr = read('public/app.js');
+  assert.match(appJsStr, /if \(actions\) actions\.before\(group\);/, 'arrow group inserted immediately before action buttons (left of sync input)');
+  const cssStr = read('public/zephyr-terminal-spec.css');
+  assert.match(cssStr, /#remoteStageToolbar > \.remote-stage-arrows\s*\{[\s\S]*?flex:\s*0 0 auto\s*!important;/);
+  assert.doesNotMatch(cssStr, /#remoteStageToolbar > \.topbar-scroll-btn\s*\{\s*position:\s*absolute/, 'arrows must not be absolutely positioned over buttons');
 
   const css = read('public/zephyr-terminal-spec.css');
   assert.match(css, /#view-remote \.remote-stage-btn,[\s\S]*?border-radius:\s*7px\s*!important;/);
