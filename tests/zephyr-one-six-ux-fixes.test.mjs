@@ -14,9 +14,17 @@ const { parseRule } = require('../zephyr-one-port-forward.js');
 function extractFunction(source, name) {
   const idx = source.indexOf(`function ${name}(`);
   assert.ok(idx >= 0, `${name} must exist`);
+  // Skip parameter list (handles default values like = {}) to find body brace
+  const pOpen = source.indexOf('(', idx);
+  let pDepth = 0, bodyStart = -1;
+  for (let i = pOpen; i < source.length; i++) {
+    if (source[i] === '(') pDepth++;
+    else if (source[i] === ')') { pDepth--; if (pDepth === 0) { bodyStart = source.indexOf('{', i); break; } }
+  }
+  assert.ok(bodyStart > 0);
   let depth = 0;
   let seen = false;
-  for (let i = idx; i < source.length; i++) {
+  for (let i = bodyStart; i < source.length; i++) {
     if (source[i] === '{') { depth++; seen = true; }
     else if (source[i] === '}') {
       depth--;
@@ -198,4 +206,63 @@ test('localAppUrl keeps exact ?zephyrOne=1 query required by Windows smoke UI-re
   assert.match(runtime, /ZEPHYR_ONE_LAUNCH_PALETTE: readLaunchAppearance\(userDataDir\)\.palette/);
   const server = read('server.js');
   assert.match(server, /process\.env\.ZEPHYR_ONE_LAUNCH_THEME/);
+});
+
+test('prepareConnectionModalForm and updateProtocolFields execute without ReferenceError for every protocol', () => {
+  const appJs = read('public/app.js');
+  const fakeEl = () => ({
+    value: 'SSH', textContent: '', innerHTML: '', checked: false, type: 'text', placeholder: '', required: false,
+    dataset: {}, classList: { toggle() {}, add() {}, remove() {} },
+    setAttribute() {}, closest() { return { classList: { toggle() {} } }; },
+    options: [],
+  });
+  const el = () => {
+    const e = fakeEl();
+    if (elStore.has(e)) return elStore.get(e);
+    return e;
+  };
+  const cache = new Map();
+  const $ = (sel) => {
+    if (!cache.has(sel)) {
+      const item = fakeEl();
+      item.value = sel === '#connProtocol' ? 'SSH' : (sel === '#connMode' ? 'direct' : '');
+      cache.set(sel, item);
+    }
+    return cache.get(sel);
+  };
+  const ctx = {
+    $, $$: () => [], document: { getElementById: (id) => $(`#${id}`), querySelector: $ },
+    window: { __zephyrT: null },
+    console: { debug() {}, warn() {}, error() {}, info() {} },
+    localStorage: { getItem: () => null, setItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    connectionModalMode: 'create', connectionModalSource: 'dashboard', transientToken: '', transientHasCredential: false,
+    editingId: null, editingSecretLoaded: false, editingConnectionSecretState: {},
+    isTransientConnectionMode: () => false,
+    setConnectionModalMode: () => {},
+    setConnectionTestLatency: () => {},
+    renderSshKeyOptions: () => {},
+    setRouteMode: () => {},
+    applyPasswordRevealIcon: () => {},
+    updateRdpTouchSettingsUi: () => {},
+    enhanceAllToggleSelects: () => {},
+    syncToggleSelectFace: () => {},
+    updateConnectionSecretRevealChrome: () => {},
+    t: (s) => s, String, Number, Object, Array, Boolean,
+    Math, Set,
+    performance: { now: () => 0 },
+  };
+  vm.createContext(ctx);
+  const code = extractFunction(appJs, 'updateProtocolFields') + '\n'
+    + extractFunction(appJs, 'updateConnectionSecretRevealChrome').replace(/export /g, '') + '\n'
+    + extractFunction(appJs, 'prepareConnectionModalForm') + '\n'
+    + 'this.testRun = () => {\n'
+    + '  prepareConnectionModalForm(null, { mode: "create" });\n'
+    + '  for (const p of ["SSH", "RDP", "VNC", "TELNET"]) {\n'
+    + '    $("#connProtocol").value = p;\n'
+    + '    prepareConnectionModalForm({ id: "c1", protocol: p, host: "1.2.3.4", port: 22 }, { mode: "edit" });\n'
+    + '  }\n'
+    + '};\n'
+    + 'this.testRun();';
+  vm.runInContext(code, ctx, { timeout: 5000 });
 });
