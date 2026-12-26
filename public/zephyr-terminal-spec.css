@@ -8325,63 +8325,69 @@ html[data-lite-terminal="1"] #terminalContainer .wterm-wrapper {
   display: none !important;
 }
 
-/* Remote stage tabs overflow arrows — mirrors the terminal topbar .topbar-scroll-btn arrows. */
+/* Remote stage tabs overflow arrows — in normal flow between tabs and action buttons (never overlap 同步输入/进入终端). */
 #remoteStageToolbar { isolation: isolate; }
 #remoteStageToolbar > .remote-stage-tabs {
   scroll-behavior: auto;
   -webkit-overflow-scrolling: touch;
-  padding-left: 4px;
-  padding-right: 4px;
+  padding-left: 2px;
+  padding-right: 2px;
+  min-width: 0 !important;
 }
-#remoteStageToolbar.remote-has-overflow > .remote-stage-tabs {
-  padding-left: 32px;
-  padding-right: 32px;
+#remoteStageToolbar > .remote-stage-arrows {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto !important;
+  flex-shrink: 0 !important;
+  padding: 0 2px;
 }
-#remoteStageToolbar > .topbar-scroll-btn {
-  position: absolute !important;
+#remoteStageToolbar > .remote-stage-arrows.visible {
+  display: inline-flex;
+}
+#remoteStageToolbar > .remote-stage-arrows .topbar-scroll-btn {
+  position: static !important;
   width: 24px !important;
   height: 28px !important;
+  min-width: 24px !important;
   padding: 0 !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  border-radius: 8px !important;
+  border-radius: 7px !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
   cursor: pointer !important;
-  z-index: 20 !important;
-  opacity: 0 !important;
-  pointer-events: none !important;
-  background: color-mix(in srgb, var(--surface, #2C3036) 88%, transparent) !important;
-  backdrop-filter: blur(10px) !important;
-  -webkit-backdrop-filter: blur(10px) !important;
+  background: color-mix(in srgb, var(--surface, #2C3036) 72%, transparent) !important;
   color: var(--text, #F2F4F7) !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18) !important;
-  transition: opacity 150ms ease, background-color 140ms ease, color 140ms ease !important;
+  box-shadow: none !important;
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease !important;
 }
-html[data-theme="light"] #remoteStageToolbar > .topbar-scroll-btn {
+html[data-theme="light"] #remoteStageToolbar > .remote-stage-arrows .topbar-scroll-btn {
   border-color: rgba(15, 23, 42, 0.10) !important;
-  background: rgba(255, 255, 255, 0.92) !important;
+  background: rgba(255, 255, 255, 0.85) !important;
   color: #1E293B !important;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.10) !important;
 }
-#remoteStageToolbar > .topbar-scroll-btn.visible {
-  opacity: 1 !important;
-  pointer-events: auto !important;
+#remoteStageToolbar > .remote-stage-arrows .topbar-scroll-btn.at-end:disabled {
+  opacity: .42 !important;
+  cursor: default !important;
 }
-#remoteStageToolbar > .topbar-scroll-btn:hover {
+#remoteStageToolbar > .remote-stage-arrows .topbar-scroll-btn:hover:not(:disabled) {
   color: var(--accent, #0A84FF) !important;
 }
-#remoteStageToolbar > .topbar-scroll-btn svg {
+#remoteStageToolbar > .remote-stage-arrows .topbar-scroll-btn svg {
   width: 13px !important;
   height: 13px !important;
   pointer-events: none !important;
+}
+#remoteStageToolbar > .remote-stage-actions {
+  flex-shrink: 0 !important;
+  flex-wrap: nowrap !important;
 }
 #remoteStageToolbar > .remote-stage-tabs.is-dragging-scroll,
 #remoteStageToolbar > .remote-stage-tabs.is-dragging-scroll * {
   cursor: grabbing !important;
   user-select: none !important;
 }
-
 
 .remote-stage-tab {
   display: inline-flex !important;
