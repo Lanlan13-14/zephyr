@@ -9109,19 +9109,30 @@ async function sendEmbeddedAppPage(req, res, next) {
             ? await embeddedPublicAssets.readText('app.html')
             : await fs.promises.readFile(path.join(__dirname, 'public', 'app.html'), 'utf8');
         if (html === null) return next();
-        /* Structurally remove the browser-era credential surface (security
-         * tab, logout) and give Settings a real landing panel. Throws loudly if
-         * app.html changed shape, which the error middleware turns into a JSON
-         * 500 rather than a silently degraded page. */
-        /* Pass the launch appearance so the embedded HTML paints the exact
-         * palette/theme of the launch window from its very first frame. The
-         * shell forwards it on localAppUrl() as query params or core reads the
-         * file via ZEPHYR_DATA_DIR parent; query params avoid FS coupling. */
         const bootAppearance = {
             theme: String(req.query.launchTheme || process.env.ZEPHYR_ONE_LAUNCH_THEME || '').trim(),
             palette: String(req.query.launchPalette || process.env.ZEPHYR_ONE_LAUNCH_PALETTE || '').trim(),
         };
-        const { html: out } = applyEmbeddedSurface(html, bootAppearance);
+        // Inline the head stylesheets so the very first painted frame already has
+        // complete layout and component styles (no 1s naked-HTML FOUC on launch).
+        const cssFiles = ['native-ui.css', 'style.css', 'zephyr-terminal-spec.css',
+            'remote-exec-tools.css', 'terminal-shortcut-settings.css', 'panel-pin.css', 'zephyr-one-embed.css'];
+        const stylesMap = {};
+        await Promise.all(cssFiles.map(async (name) => {
+            try {
+                stylesMap[name] = embeddedPublicAssets
+                    ? await embeddedPublicAssets.readText(name)
+                    : await fs.promises.readFile(
+                        name === 'zephyr-one-embed.css' && !fs.existsSync(path.join(__dirname, 'public', name))
+                            ? path.join(__dirname, name)
+                            : path.join(__dirname, 'public', name),
+                        'utf8',
+                    );
+            } catch {
+                // Leave missing stylesheet out; HTML link tag remains as fallback.
+            }
+        }));
+        const { html: out } = applyEmbeddedSurface(html, bootAppearance, stylesMap);
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
         res.type('html').send(out);
     } catch (error) {

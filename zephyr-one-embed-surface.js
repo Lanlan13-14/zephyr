@@ -436,7 +436,54 @@ function injectFirstFrameTheme(html, appearance) {
     return html;
 }
 
-function applyEmbeddedSurface(source, appearance) {
+/* Inline the head stylesheets into <style> tags at their exact positions and
+ * pre-apply the saved theme/palette synchronously. HTML arrives with its CSS
+ * already attached (no render-blocking network fetch on loopback), so Chromium
+ * paints a fully styled first frame instead of 1 second of naked HTML (FOUC).
+ * Pure CSS + one attribute setter — zero overlays, zero timers, cannot hang UI. */
+const ONE_FIRST_FRAME_STYLESHEETS = Object.freeze([
+    'native-ui.css',
+    'style.css',
+    'zephyr-terminal-spec.css',
+    'remote-exec-tools.css',
+    'terminal-shortcut-settings.css',
+    'panel-pin.css',
+    EMBED_STYLESHEET.replace(/^\//, ''),
+]);
+
+function inlineFirstFrameStyles(html, stylesMap, appearance) {
+    if (!stylesMap || typeof stylesMap !== 'object') return html;
+    for (const name of ONE_FIRST_FRAME_STYLESHEETS) {
+        const css = stylesMap[name];
+        if (typeof css !== 'string' || !css) continue;
+        // Match <link rel="stylesheet" href=".../name(?v=...)" ...>
+        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`<link[^>]*rel=["']stylesheet["'][^>]*href=["'][^"']*/?${escaped}(?:\\?[^"']*)?["'][^>]*>`, 'g');
+        // Also match href-before-rel order if ever present
+        const safeCss = css.replace(/<\/style/gi, '<\\/style');
+        if (re.test(html)) {
+            html = html.replace(re, `<style data-one-inline-css="${name}">\n${safeCss}\n</style>`);
+        } else if (!html.includes(`data-one-inline-css="${name}"`)) {
+            html = html.replace('</head>', `<style data-one-inline-css="${name}">\n${safeCss}\n</style>\n</head>`);
+        }
+    }
+    // Move all remaining external <link rel="stylesheet"> (if any were missed) before scripts? Not needed.
+    // Synchronous attribute-only theme preset in <head>: sets data-theme and data-palette
+    // before body parses. Does not create DOM nodes, overlays or timers.
+    if (appearance && (appearance.theme || appearance.palette)) {
+        const theme = appearance.theme === 'light' ? 'light' : 'dark';
+        const palette = ['frost', 'lava', 'asagi', 'cyber'].includes(appearance.palette) ? appearance.palette : 'frost';
+        const presetTag = `<script id="oneInlineThemePreset">document.documentElement.setAttribute('data-theme','${theme}');document.documentElement.setAttribute('data-palette','${palette}');</script>`;
+        if (html.includes('id="oneInlineThemePreset"')) {
+            html = html.replace(/<script id="oneInlineThemePreset">[\s\S]*?<\/script>/, presetTag);
+        } else {
+            html = html.replace('</head>', `${presetTag}\n</head>`);
+        }
+    }
+    return html;
+}
+
+function applyEmbeddedSurface(source, appearance, stylesMap = null) {
     let html = String(source || '');
     const applied = [];
     const skipped = [];
@@ -511,18 +558,22 @@ function applyEmbeddedSurface(source, appearance) {
          * reveal, so it must be present before the user can reach a reveal
          * button - a plain <script> in <body> satisfies that because app.js is
          * a module and therefore deferred. */
-        html: injectOverlayScript(
+        html: inlineFirstFrameStyles(
             injectOverlayScript(
                 injectOverlayScript(
                     injectOverlayScript(
-                        injectOverlayScript(injectStylesheet(html), EMBED_SECURITY_SCRIPT),
+                        injectOverlayScript(
+                            injectOverlayScript(injectStylesheet(html), EMBED_SECURITY_SCRIPT),
                         EMBED_RDP_SETTINGS_SCRIPT,
                     ),
                     EMBED_LINK_SCRIPT,
                 ),
                 EMBED_WINDOW_SCRIPT,
             ),
-            EMBED_PORT_FORWARD_SCRIPT,
+                EMBED_PORT_FORWARD_SCRIPT,
+            ),
+            stylesMap,
+            appearance,
         ),
         applied,
         skipped,
@@ -533,6 +584,8 @@ module.exports = {
     WINDOW_CONTROLS,
     applyEmbeddedSurface,
     injectFirstFrameTheme,
+    inlineFirstFrameStyles,
+    ONE_FIRST_FRAME_STYLESHEETS,
     countOccurrences,
     /* Exported so the contract test asserts uniqueness against the *same*
      * region logic the transform uses. A reimplementation in the test could

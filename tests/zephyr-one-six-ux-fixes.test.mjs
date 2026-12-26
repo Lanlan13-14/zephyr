@@ -55,6 +55,15 @@ test('embedded product page has NO boot curtain overlay and uses pure CSS first-
   assert.doesNotMatch(lightLava, /one-boot-dot/, 'no decorative loading dot overlay');
   assert.doesNotMatch(lightLava, /data-one-boot-script/, 'no timer/script curtain logic in product HTML');
   assert.ok(lightLava.includes('background-color:#f7f3ef!important'), 'first frame canvas aligned with launch via pure CSS');
+  const stylesMap = {};
+  for (const n of ['native-ui.css','style.css','zephyr-terminal-spec.css','remote-exec-tools.css','terminal-shortcut-settings.css','panel-pin.css','zephyr-one-embed.css']) {
+    const fp = n === 'zephyr-one-embed.css' ? root + n : root + 'public/' + n;
+    stylesMap[n] = fs.readFileSync(fp, 'utf8');
+  }
+  const inlineHtml = applyEmbeddedSurface(appHtml, { theme: 'light', palette: 'frost' }, stylesMap).html;
+  assert.doesNotMatch(inlineHtml, /<link[^>]*rel="stylesheet"/, 'all head stylesheets inlined so CSS never lags behind first paint');
+  assert.ok((inlineHtml.match(/data-one-inline-css=/g) || []).length >= 6, 'inlined stylesheets embedded in head');
+  assert.doesNotMatch(inlineHtml, /oneBootCurtain/, 'still zero cover overlays');
   assert.doesNotMatch(lightLava, /await window\.zephyrOne\?\.invoke\?\.\("get_launch_appearance"\)/, 'no async theme bootstrap flash');
   assert.equal(applyEmbeddedSurface(lightLava, { theme: 'light', palette: 'lava' }).html, lightLava);
 
