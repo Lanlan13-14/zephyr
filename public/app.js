@@ -4,14 +4,14 @@ import { reduceParentKeyboardMessage } from './ssh-keyboard/bridge.js?v=20260723
 import { applyZephyrColorScheme, DEFAULT_CUSTOM_THEME_COLORS, normalizeCustomThemeColors, zephyrBrandIconHtml, zephyrDefaultBrandName, zephyrFaviconHref, zephyrResolveBrandName } from './theme-runtime.js?v=20260810-one-brand2';
 import { createNotesController } from './notes.js?v=20261028-ui132';
 import { renderMarkdown as renderMarkdownCore, renderInlineMarkdown as renderInlineMarkdownCore } from './markdown.js?v=20260720-notes-md1';
-import { t, initI18n, setLocale, getLocale, applyDomI18n, onLocaleChange, formatDateTime } from './i18n/runtime.js?v=20261226-ui45';
+import { t, initI18n, setLocale, getLocale, applyDomI18n, onLocaleChange, formatDateTime } from './i18n/runtime.js?v=20261226-ui46';
 import { localizeActivityMessage } from './activity-i18n.js?v=20261028-ui132';
 import { attachDesktopPanelPin } from './panel-pin.js?v=20261028-ui132';
-import { createRemoteExecTools } from './remote-exec-tools.js?v=20261226-ui45';
-import { createTerminalShortcutSettings } from './terminal-shortcut-settings.js?v=20261226-ui45';
-import { encodeShortcutKeys } from './terminal-shortcuts.js?v=20261226-ui45';
-import { createRemoteToolDispatcher } from './remote-exec-tool-dispatch.js?v=20261226-ui45';
-import { createBatchExecutionBridge } from './ai-batch-execution-bridge.js?v=20261226-ui45';
+import { createRemoteExecTools } from './remote-exec-tools.js?v=20261226-ui46';
+import { createTerminalShortcutSettings } from './terminal-shortcut-settings.js?v=20261226-ui46';
+import { encodeShortcutKeys } from './terminal-shortcuts.js?v=20261226-ui46';
+import { createRemoteToolDispatcher } from './remote-exec-tool-dispatch.js?v=20261226-ui46';
+import { createBatchExecutionBridge } from './ai-batch-execution-bridge.js?v=20261226-ui46';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -675,7 +675,7 @@ function ensureToastMotion() {
                 }
             }
         } catch { /* TDZ */ }
-        const mod = await import('./vendor/zephyr-motion/index.js?v=20261226-ui45');
+        const mod = await import('./vendor/zephyr-motion/index.js?v=20261226-ui46');
         const Motion = mod?.Motion || window.Motion;
         if (!Motion?.toastPush) throw new Error('Motion.toastPush unavailable');
         try { await Motion.init({ capacity: 256 }); } catch {}
@@ -4719,6 +4719,7 @@ function updateProtocolFields({ preservePort = true } = {}) {
                 : t('用户名');
     }
     $('#connSshKey')?.closest('.form-group')?.classList.toggle('force-hidden', protocol !== 'SSH');
+    $('#connectionHostKeyGroup')?.classList.toggle('force-hidden', protocol !== 'SSH');
     $('#connPrivateKey')?.closest('.form-group')?.classList.toggle('force-hidden', protocol !== 'SSH');
     // Telnet remains cleartext end-to-end, but its TCP transport can use the
     // same proxy or SSH jump route selector as SSH/RDP/VNC.
@@ -4836,7 +4837,6 @@ function prepareConnectionModalForm(conn = null, options = {}) {
     $('#connTags').value = (conn?.tags || []).join(', '); setRouteMode(conn?.connectionMode || 'direct', conn?.connectionMode === 'jump' ? (conn?.jumpHostIds || (conn?.jumpHostId ? [conn.jumpHostId] : [])) : (conn?.proxyId || ''));
     if ($('#connIcon')) $('#connIcon').value = conn?.icon || 'auto';
     $('#connPassword').type = 'password'; applyPasswordRevealIcon($('#toggleConnPassword'), false);
-    $('#connectionHostKeyGroup')?.classList.toggle('force-hidden', protocol !== 'SSH');
     // Transient credentials must never be written as a readable DOM value.
     if (connectionModalMode === 'transient' && conn?.hasTransientCredential) {
         $('#connPassword').value = '';
@@ -6632,12 +6632,12 @@ function createTerminalWindowElement(session) {
         frame.dataset.frame = session.id;
         const frameTheme = getPreferredTheme();
         frame.src = session.page === 'rdp'
-            ? `/rdp.html?embed=1&v=20261226-ui45&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
+            ? `/rdp.html?embed=1&v=20261226-ui46&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
             : session.page === 'novnc'
-                ? `/novnc.html?embed=1&v=20261226-ui45&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
+                ? `/novnc.html?embed=1&v=20261226-ui46&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
                 : session.page === 'telnet-terminal'
-                    ? `/telnet-terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261226-ui45`
-                    : `/terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261226-ui45`;
+                    ? `/telnet-terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261226-ui46`
+                    : `/terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261226-ui46`;
         frame.allow = 'fullscreen; virtual-keyboard; clipboard-read; clipboard-write';
         frame.addEventListener('load', () => {
             try {
@@ -16072,7 +16072,7 @@ function createRemoteExecWindowElement(session) {
     frame.dataset.frame = session.id;
     frame.title = remoteExecLabel(session);
     frame.allow = 'fullscreen; virtual-keyboard; clipboard-read; clipboard-write';
-    frame.src = `/terminal.html?embed=1&lite=1&tabId=${encodeURIComponent(session.id)}&sessionId=${encodeURIComponent(session.sessionId)}&v=20261226-ui45`;
+    frame.src = `/terminal.html?embed=1&lite=1&tabId=${encodeURIComponent(session.id)}&sessionId=${encodeURIComponent(session.sessionId)}&v=20261226-ui46`;
     frame.addEventListener('load', () => initializeRemoteExecFrame(session));
     session.frame = frame;
     session.element = article;
@@ -18177,7 +18177,7 @@ const sshKeyMotion = {
     _pressBound: false,
     _ensure() {
         if (this.engine || this.failed) return Promise.resolve(this.engine);
-        return import('./vendor/zephyr-motion/index.js?v=20261226-ui45')
+        return import('./vendor/zephyr-motion/index.js?v=20261226-ui46')
             .then(async (mod) => {
                 const Motion = mod?.Motion || window.Motion;
                 if (!Motion) throw new Error('Motion missing from zephyr-motion module');
