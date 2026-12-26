@@ -8025,7 +8025,7 @@ html[data-lite-terminal="1"] #terminalContainer .wterm-wrapper {
 .remote-mini-btn {
   font-size: 11px !important;
   padding: 3px 9px !important;
-  border-radius: 999px !important;
+  border-radius: 7px !important;
 }
 
 .remote-cmd-shortcut-hint {
@@ -8272,7 +8272,7 @@ html[data-lite-terminal="1"] #terminalContainer .wterm-wrapper {
   flex: 1 1 auto;
   font-size: 12px;
   padding: 5px 10px;
-  border-radius: 999px;
+  border-radius: 7px !important;
 }
 
 #remoteExecSubmitBtn {
@@ -8448,10 +8448,12 @@ html[data-theme="dark"] .remote-stage-tab.active::before {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  border-radius: 999px;
-  padding: 5px 12px;
+  border-radius: 7px !important;
+  padding: 0 9px !important;
+  height: 28px !important;
+  min-height: 28px !important;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500 !important;
 }
 
 .remote-stage-btn.active {
@@ -8661,7 +8663,7 @@ html[data-theme="dark"] .remote-stage-tab.active::before {
   gap: 4px !important;
   height: 26px !important;
   padding: 0 9px !important;
-  border-radius: 999px !important;
+  border-radius: 7px !important;
   font-size: 11.5px !important;
   font-weight: 600 !important;
   color: var(--text-secondary);
@@ -8877,3 +8879,34 @@ html[data-ui-scaled][data-zephyr-window-controls="native"] .nav-actions { paddin
 .nav-order-move:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .nav-order-move:disabled { opacity: .3; cursor: default; }
 .unsaved-hint { align-self: center; font-size: 12px; color: var(--warning, #b26a00); }
+
+/* Batch page buttons match Terminal page buttons: 7px radius, never pill capsules. */
+#view-remote .remote-stage-btn,
+#view-remote .remote-batch-chip,
+#view-remote .remote-mini-btn,
+#view-remote .remote-window-titlebar .remote-tb-chip,
+#view-remote .remote-exec-tool-header .tool-btn {
+  border-radius: 7px !important;
+}
+/* Eliminate corner/edge ghosting between batch terminal cards:
+   give shell a solid glass backing, isolate stacking context, and match inner
+   radii so 14px outer / 12px inner never leave crescent gaps for shadows to leak. */
+html body.app-body #remoteWorkspace > .terminal-window.remote-exec-window {
+  isolation: isolate;
+  background: var(--z-glass-card-bg, var(--surface, #ffffff)) !important;
+  border-radius: 14px !important;
+  overflow: hidden !important;
+  clip-path: inset(0 round 14px);
+}
+#remoteWorkspace > .terminal-window.remote-exec-window > .terminal-window-titlebar {
+  border-radius: 13px 13px 0 0 !important;
+}
+#remoteWorkspace > .terminal-window.remote-exec-window > .terminal-window-body,
+#remoteWorkspace > .terminal-window.remote-exec-window > .terminal-window-body > iframe.terminal-frame {
+  border-radius: 0 0 13px 13px !important;
+  overflow: hidden !important;
+}
+#remoteWorkspace > .workspace-splitter,
+#remoteWorkspace .workspace-splitter {
+  display: none !important;
+}

@@ -266,3 +266,16 @@ test('prepareConnectionModalForm and updateProtocolFields execute without Refere
     + 'this.testRun();';
   vm.runInContext(code, ctx, { timeout: 5000 });
 });
+
+test('batch stage promote button sits before sync input, and batch buttons use 7px radius (no capsules)', () => {
+  const html = read('public/app.html');
+  const iPro = html.indexOf('id="remotePromoteActiveBtn"');
+  const iBc = html.indexOf('id="remoteBroadcastToggleBtn"');
+  assert.ok(iPro > 0 && iBc > iPro, 'remotePromoteActiveBtn must appear before remoteBroadcastToggleBtn in toolbar');
+
+  const css = read('public/zephyr-terminal-spec.css');
+  assert.match(css, /#view-remote \.remote-stage-btn,[\s\S]*?border-radius:\s*7px\s*!important;/);
+  assert.match(css, /html body\.app-body #remoteWorkspace > \.terminal-window\.remote-exec-window\s*\{[\s\S]*?clip-path:\s*inset\(0 round 14px\);/);
+  const appJs = read('public/app.js');
+  assert.match(appJs, /workspace\.querySelectorAll\('\.workspace-splitter'\)\.forEach\(\(node\) => node\.remove\(\)\)/);
+});

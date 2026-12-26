@@ -4,14 +4,14 @@ import { reduceParentKeyboardMessage } from './ssh-keyboard/bridge.js?v=20260723
 import { applyZephyrColorScheme, DEFAULT_CUSTOM_THEME_COLORS, normalizeCustomThemeColors, zephyrBrandIconHtml, zephyrDefaultBrandName, zephyrFaviconHref, zephyrResolveBrandName } from './theme-runtime.js?v=20260810-one-brand2';
 import { createNotesController } from './notes.js?v=20261028-ui132';
 import { renderMarkdown as renderMarkdownCore, renderInlineMarkdown as renderInlineMarkdownCore } from './markdown.js?v=20260720-notes-md1';
-import { t, initI18n, setLocale, getLocale, applyDomI18n, onLocaleChange, formatDateTime } from './i18n/runtime.js?v=20261226-ui46';
+import { t, initI18n, setLocale, getLocale, applyDomI18n, onLocaleChange, formatDateTime } from './i18n/runtime.js?v=20261226-ui47';
 import { localizeActivityMessage } from './activity-i18n.js?v=20261028-ui132';
 import { attachDesktopPanelPin } from './panel-pin.js?v=20261028-ui132';
-import { createRemoteExecTools } from './remote-exec-tools.js?v=20261226-ui46';
-import { createTerminalShortcutSettings } from './terminal-shortcut-settings.js?v=20261226-ui46';
-import { encodeShortcutKeys } from './terminal-shortcuts.js?v=20261226-ui46';
-import { createRemoteToolDispatcher } from './remote-exec-tool-dispatch.js?v=20261226-ui46';
-import { createBatchExecutionBridge } from './ai-batch-execution-bridge.js?v=20261226-ui46';
+import { createRemoteExecTools } from './remote-exec-tools.js?v=20261226-ui47';
+import { createTerminalShortcutSettings } from './terminal-shortcut-settings.js?v=20261226-ui47';
+import { encodeShortcutKeys } from './terminal-shortcuts.js?v=20261226-ui47';
+import { createRemoteToolDispatcher } from './remote-exec-tool-dispatch.js?v=20261226-ui47';
+import { createBatchExecutionBridge } from './ai-batch-execution-bridge.js?v=20261226-ui47';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -675,7 +675,7 @@ function ensureToastMotion() {
                 }
             }
         } catch { /* TDZ */ }
-        const mod = await import('./vendor/zephyr-motion/index.js?v=20261226-ui46');
+        const mod = await import('./vendor/zephyr-motion/index.js?v=20261226-ui47');
         const Motion = mod?.Motion || window.Motion;
         if (!Motion?.toastPush) throw new Error('Motion.toastPush unavailable');
         try { await Motion.init({ capacity: 256 }); } catch {}
@@ -6632,12 +6632,12 @@ function createTerminalWindowElement(session) {
         frame.dataset.frame = session.id;
         const frameTheme = getPreferredTheme();
         frame.src = session.page === 'rdp'
-            ? `/rdp.html?embed=1&v=20261226-ui46&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
+            ? `/rdp.html?embed=1&v=20261226-ui47&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
             : session.page === 'novnc'
-                ? `/novnc.html?embed=1&v=20261226-ui46&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
+                ? `/novnc.html?embed=1&v=20261226-ui47&theme=${encodeURIComponent(frameTheme)}&tabId=${encodeURIComponent(session.id)}&connectionId=${encodeURIComponent(session.connectionId || '')}`
                 : session.page === 'telnet-terminal'
-                    ? `/telnet-terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261226-ui46`
-                    : `/terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261226-ui46`;
+                    ? `/telnet-terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261226-ui47`
+                    : `/terminal.html?embed=1&tabId=${encodeURIComponent(session.id)}&v=20261226-ui47`;
         frame.allow = 'fullscreen; virtual-keyboard; clipboard-read; clipboard-write';
         frame.addEventListener('load', () => {
             try {
@@ -16072,7 +16072,7 @@ function createRemoteExecWindowElement(session) {
     frame.dataset.frame = session.id;
     frame.title = remoteExecLabel(session);
     frame.allow = 'fullscreen; virtual-keyboard; clipboard-read; clipboard-write';
-    frame.src = `/terminal.html?embed=1&lite=1&tabId=${encodeURIComponent(session.id)}&sessionId=${encodeURIComponent(session.sessionId)}&v=20261226-ui46`;
+    frame.src = `/terminal.html?embed=1&lite=1&tabId=${encodeURIComponent(session.id)}&sessionId=${encodeURIComponent(session.sessionId)}&v=20261226-ui47`;
     frame.addEventListener('load', () => initializeRemoteExecFrame(session));
     session.frame = frame;
     session.element = article;
@@ -16134,6 +16134,7 @@ function renderRemoteWorkspace({ animateAvoidance = true, beforeRects = null } =
     applyRemoteGridLayout(workspace, [...remoteExecSessions.values()].map((x) => x.element).filter(Boolean));
     if (entering.length) revealRemoteWindow(workspace, entering[entering.length - 1]);
     else if (!count) workspace.scrollTop = 0;
+    workspace.querySelectorAll('.workspace-splitter').forEach((node) => node.remove());
     workspace.querySelectorAll('[data-remote-placeholder]').forEach((node) => node.remove());
     if (!count) {
         const empty = document.createElement('div');
@@ -18177,7 +18178,7 @@ const sshKeyMotion = {
     _pressBound: false,
     _ensure() {
         if (this.engine || this.failed) return Promise.resolve(this.engine);
-        return import('./vendor/zephyr-motion/index.js?v=20261226-ui46')
+        return import('./vendor/zephyr-motion/index.js?v=20261226-ui47')
             .then(async (mod) => {
                 const Motion = mod?.Motion || window.Motion;
                 if (!Motion) throw new Error('Motion missing from zephyr-motion module');
