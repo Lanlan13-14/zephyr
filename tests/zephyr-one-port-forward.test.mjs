@@ -193,12 +193,16 @@ test('ports must be whole numbers from 1 to 65535', () => {
     }
 });
 
-test('the listener defaults to 127.0.0.1 and refuses every non-loopback address', () => {
+test('the listener defaults to 127.0.0.1 and also accepts 0.0.0.0 or LAN IPs so other devices can reach it', () => {
     assert.equal(parseRule(valid).listenHost, '127.0.0.1');
     assert.equal(parseRule({ ...valid, listenHost: 'localhost' }).listenHost, '127.0.0.1');
     assert.equal(parseRule({ ...valid, listenHost: '[::1]' }).listenHost, '::1');
-    for (const listenHost of ['0.0.0.0', '::', '*', '192.168.1.5', '127.0.0.1.evil.test', 'example.com']) {
-        assert.throws(() => parseRule({ ...valid, listenHost }), { code: 'listen_host_not_loopback' }, listenHost);
+    assert.equal(parseRule({ ...valid, listenHost: '0.0.0.0' }).listenHost, '0.0.0.0');
+    assert.equal(parseRule({ ...valid, listenHost: '*' }).listenHost, '0.0.0.0');
+    assert.equal(parseRule({ ...valid, listenHost: '192.168.1.5' }).listenHost, '192.168.1.5');
+    assert.equal(parseRule({ ...valid, listenHost: '::' }).listenHost, '::');
+    for (const listenHost of ['not an ip!!', '999.999.999.999', '0.0.0.0:8080', '127.0.0.1; rm -rf /']) {
+        assert.throws(() => parseRule({ ...valid, listenHost }), { code: 'invalid_listen_host' }, listenHost);
     }
 });
 
@@ -561,4 +565,49 @@ test('remote forwarding (-R): server port reaches the local machine and is relea
     instantEcho.close();
     assert.equal(parseRule({ ...valid, mode: 'R' }).mode, 'R');
     assert.throws(() => parseRule({ ...valid, mode: 'X' }), { code: 'invalid_mode' });
+});
+
+test('-L bound to 0.0.0.0 is reachable via non-loopback interface and keeps running until explicitly released', async () => {
+    const session = await openSession();
+    const { manager } = managerFor(session);
+    const port = await freePort();
+    const rule = await manager.create(session.id, USER, {
+        mode: 'L',
+        listenHost: '0.0.0.0',
+        listenPort: port,
+        targetHost: '127.0.0.1',
+        targetPort: echoPort,
+    });
+    assert.equal(rule.state, 'active');
+    assert.equal(rule.listenHost, '0.0.0.0');
+    // Connect via 127.0.0.1 and also via first non-internal IPv4 address (like LAN IP).
+    const reply = await roundTrip(port, Buffer.from('wildcard-bind'));
+    assert.equal(reply.toString(), 'wildcard-bind');
+    const os = require('node:os');
+    const lanIps = Object.values(os.networkInterfaces()).flat().filter((x) => x && x.family === 'IPv4' && !x.internal).map((x) => x.address);
+    if (lanIps.length) {
+        const lanReply = await new Promise((resolve) => {
+            const sock = net.connect({ host: lanIps[0], port });
+            const chunks = [];
+            sock.on('data', (d) => chunks.push(d));
+            sock.once('error', () => resolve('LAN_ERR'));
+            sock.once('end', () => resolve(Buffer.concat(chunks).toString()));
+            sock.once('connect', () => sock.end('lan-ok'));
+            setTimeout(() => { sock.destroy(); resolve('LAN_TIMEOUT'); }, 3000);
+        });
+        assert.equal(lanReply, 'lan-ok', `must be reachable via LAN IP ${lanIps[0]}`);
+    }
+    await manager.release(session.id, USER);
+    await until(() => manager.list(session.id, USER).rules[0].state === 'stopped', 'released');
+});
+
+test('UI keeps forwards running when panel closes, shows stop-all button, and uses non-overlapping label-above fields', () => {
+    const ui = require('node:fs').readFileSync(path.join(root, 'zephyr-one-port-forward-ui.js'), 'utf8');
+    const closeFnStart = ui.indexOf('    function closePanel() {');
+    const closeFnEnd = ui.indexOf("button.addEventListener('click'", closeFnStart);
+    const closeBody = ui.slice(closeFnStart, closeFnEnd);
+    assert.doesNotMatch(closeBody, /void release\(\)/, 'closePanel must NOT release active forwards');
+    assert.match(ui, /opf-stop-all/);
+    assert.match(ui, /data-bind-ip="0\.0\.0\.0"/);
+    assert.match(ui, /flex-direction: column !important/);
 });

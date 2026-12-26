@@ -78,12 +78,16 @@ function parsePort(value, field, label) {
 }
 
 function parseListenHost(value) {
-    const host = String(value ?? '').trim().toLowerCase().replace(/^\[(.*)\]$/, '$1');
+    let host = String(value ?? '').trim().toLowerCase().replace(/^\[(.*)\]$/, '$1');
     if (!host || host === 'localhost') return '127.0.0.1';
-    if (host === '::1' || (net.isIPv4(host) && host.startsWith('127.'))) return host;
+    if (host === '*' || host === 'all' || host === 'any') return '0.0.0.0';
+    // Wildcard or any specific IPv4/IPv6 address on this machine (so LAN
+    // devices or specific NICs can reach the forward too).
+    if (host === '0.0.0.0' || host === '::') return host;
+    if (net.isIP(host)) return host;
     throw new ForwardError(
-        'listen_host_not_loopback',
-        '本地监听地址只能是本机回环地址（127.0.0.1 或 ::1），以免把隧道暴露给局域网',
+        'invalid_listen_host',
+        '监听 IP 格式不对：可填 127.0.0.1（仅本机访问）、0.0.0.0（局域网其它设备也能访问），或本机某块网卡的具体 IP',
         400,
         'listenHost',
     );
@@ -130,6 +134,22 @@ function parseRule(input) {
         targetPort: parsePort(body.targetPort, 'targetPort', mode === 'R' ? '本机目标端口' : '目标端口'),
         note: String(body.note ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, MAX_NOTE_LENGTH),
     };
+}
+
+function humanTargetError(host, port, error) {
+    const code = error?.code || '';
+    const msg = String(error?.message || '');
+    const at = `${host}:${port}`;
+    if (code === 'ECONNREFUSED' || /ECONNREFUSED|refused/i.test(msg)) {
+        return `对方拒绝了连接（${at} 上没有程序在监听，或目标只监听了别的网卡 IP）`;
+    }
+    if (code === 'ETIMEDOUT' || /timed out|timeout/i.test(msg)) {
+        return `连接目标超时（${at} 响应太慢或被防火墙拦截）`;
+    }
+    if (code === 'EHOSTUNREACH' || code === 'ENETUNREACH' || /unreachable/i.test(msg)) {
+        return `网络不可达：服务器那边找不到地址 ${at}（检查一下这个 IP 是不是在服务器所在内网能通）`;
+    }
+    return `无法连接目标 ${at}：${msg || '连接失败'}`;
 }
 
 const endpoint = (host, port) => (net.isIPv6(host) ? `[${host}]:${port}` : `${host}:${port}`);
@@ -223,9 +243,15 @@ class LocalForward {
         this.closedBytesUp = 0;
         this.closedBytesDown = 0;
         this.totalConnections = 0;
-        const opening = this.mode === 'R'
-            ? this.openRemote(client, isAlive, ++this.generation)
-            : this.open(client, isAlive, ++this.generation);
+        const gen = ++this.generation;
+        const opening = (this.mode === 'R'
+            ? this.openRemote(client, isAlive, gen)
+            : this.open(client, isAlive, gen)).then(async () => {
+            // If stop() was requested while we were opening, immediately release.
+            if (this.state === STATE.STOPPING || gen !== this.generation) {
+                await this.close().catch(() => {});
+            }
+        });
         this.settle(opening);
         await opening;
     }
@@ -237,7 +263,7 @@ class LocalForward {
         try {
             if (await probePortInUse(this.listenHost, this.listenPort)) throw listenError({ code: 'EADDRINUSE' }, this);
             this.assertCurrent(generation);
-            server = net.createServer({ allowHalfOpen: true, pauseOnConnect: true }, (socket) => this.accept(socket, client));
+            server = net.createServer({ allowHalfOpen: true }, (socket) => this.accept(socket, client));
             await new Promise((resolve, reject) => {
                 server.once('error', (error) => reject(listenError(error, this)));
                 server.listen({ host: this.listenHost, port: this.listenPort, exclusive: true }, resolve);
@@ -290,8 +316,9 @@ class LocalForward {
                 const destIp = String(info?.n ?? info?.destIP ?? '').trim();
                 const destPort = Number(info?.destPort || 0);
                 if (destPort !== this.boundListenPort) return;
-                // Match loopback bind (ssh2 normalizes host to bound string; compare IP loosely for 127.0.0.1 vs localhost).
-                const sameHost = destIp === this.boundListenHost
+                // Wildcard bind (0.0.0.0 / ::) matches any destination IP at this port.
+                const wildcardBind = ['0.0.0.0', '::', ''].includes(this.boundListenHost);
+                const sameHost = wildcardBind || destIp === this.boundListenHost
                     || (destIp === 'localhost' && this.boundListenHost === '127.0.0.1')
                     || (destIp === '127.0.0.1' && this.boundListenHost === 'localhost');
                 if (!sameHost) return;
@@ -404,18 +431,25 @@ class LocalForward {
 
         const onChannel = (error, channel) => {
             if (error) {
-                this.lastConnectionError = `无法连接服务器那边的 ${endpoint(this.targetHost, this.targetPort)}：${error.message}`;
-                socket.destroy();
+                this.lastConnectionError = humanTargetError(this.targetHost, this.targetPort, error);
+                try { socket.destroy(); } catch {}
                 return;
             }
-            channel.on('error', () => {});
+            if (!channel) { try { socket.destroy(); } catch {} return; }
+            channel.on('error', (err) => {
+                this.lastConnectionError = `隧道通道异常：${err?.message || ''}`;
+                try { socket.destroy(); } catch {}
+            });
             if (socket.destroyed) {
-                channel.destroy();
+                try { channel.destroy(); } catch {}
                 return;
             }
-            socket.once('close', () => channel.destroy());
-            channel.once('close', () => socket.destroySoon());
-            socket.pipe(channel).pipe(socket);
+            socket.once('close', () => { try { channel.destroy(); } catch {} });
+            channel.once('close', () => { try { socket.destroySoon(); } catch {} });
+            // Proper half-close + backpressure via pipe, with explicit resume.
+            try { socket.resume(); } catch {}
+            socket.pipe(channel);
+            channel.pipe(socket);
         };
         try {
             client.forwardOut(
