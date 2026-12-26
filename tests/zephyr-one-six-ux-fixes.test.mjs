@@ -180,3 +180,12 @@ test('connection form offers one-time skip SSH host fingerprint verification end
 
   assert.match(server, /conn\.skipHostKeyVerify = msg\.skipHostKeyVerify === true;/);
 });
+
+test('localAppUrl keeps exact ?zephyrOne=1 query required by Windows smoke UI-ready marker verifier', () => {
+  const runtime = read('zephyr_one/electron/runtime.mjs');
+  assert.match(runtime, /const LOCAL_APP_PATH = '\/app\.html\?zephyrOne=1'/);
+  assert.match(runtime, /ZEPHYR_ONE_LAUNCH_THEME: readLaunchAppearance\(userDataDir\)\.theme/);
+  assert.match(runtime, /ZEPHYR_ONE_LAUNCH_PALETTE: readLaunchAppearance\(userDataDir\)\.palette/);
+  const server = read('server.js');
+  assert.match(server, /process\.env\.ZEPHYR_ONE_LAUNCH_THEME/);
+});

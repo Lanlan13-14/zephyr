@@ -319,6 +319,8 @@ async function startCore({
     ZEPHYR_BACKUP_WINDOWS_ACL_TIMEOUT_MS: '90000',
     ZEPHYR_BACKUP_ALLOW_TOKEN_DEFAULT_OWNER: '1',
     [STARTUP_CHALLENGE_ENV]: encodeHex(challenge),
+    ZEPHYR_ONE_LAUNCH_THEME: readLaunchAppearance(userDataDir).theme,
+    ZEPHYR_ONE_LAUNCH_PALETTE: readLaunchAppearance(userDataDir).palette,
     ZEPHYR_ONE_SHELL_SECRET: shellSecret,
     ZEPHYR_ONE_SHELL_INSTANCE: shellInstance,
     ZEPHYR_VERSION: (process.env.ZEPHYR_ONE_FULL_VERSION && String(process.env.ZEPHYR_ONE_FULL_VERSION).trim())
@@ -404,17 +406,9 @@ export async function stopRuntime() {
   });
 }
 
-export function localAppUrl(appearance = null) {
+export function localAppUrl() {
   if (!state.baseUrl) throw new Error('embedded product is not ready for trusted entry');
-  let url = `${state.baseUrl.replace(/\/+$/, '')}${LOCAL_APP_PATH}`;
-  if (appearance) {
-    const params = new URLSearchParams();
-    if (appearance.theme) params.set('launchTheme', String(appearance.theme));
-    if (appearance.palette) params.set('launchPalette', String(appearance.palette));
-    const qs = params.toString();
-    if (qs) url += `&${qs}`;
-  }
-  return url;
+  return `${state.baseUrl.replace(/\/+$/, '')}${LOCAL_APP_PATH}`;
 }
 
 export function sessionCookie() {
