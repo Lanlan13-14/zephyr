@@ -48,19 +48,20 @@ test('port forwarding supports both L (PC->server) and R (server->PC) directions
 
 // ── 2. No dark block flash between launch overlay and product page ──────────
 
-test('embedded product page paints first-frame theme synchronously with launch curtain', () => {
+test('embedded product page has NO boot curtain overlay and uses pure CSS first-frame background', () => {
   const appHtml = read('public/app.html');
   const lightLava = applyEmbeddedSurface(appHtml, { theme: 'light', palette: 'lava' }).html;
-  assert.ok(lightLava.includes("r.setAttribute('data-theme','light');r.setAttribute('data-palette','lava');"), 'synchronous head script sets light theme before first paint');
-  assert.ok(lightLava.includes('background-color:#f7f3ef!important'), 'first frame uses exact lava light canvas');
-  assert.ok(lightLava.includes('id="oneBootCurtain"'), 'boot curtain overlay is present');
+  assert.doesNotMatch(lightLava, /oneBootCurtain/, 'product HTML must NEVER contain a boot curtain that could cover the UI');
+  assert.doesNotMatch(lightLava, /one-boot-dot/, 'no decorative loading dot overlay');
+  assert.doesNotMatch(lightLava, /data-one-boot-script/, 'no timer/script curtain logic in product HTML');
+  assert.ok(lightLava.includes('background-color:#f7f3ef!important'), 'first frame canvas aligned with launch via pure CSS');
   assert.doesNotMatch(lightLava, /await window\.zephyrOne\?\.invoke\?\.\("get_launch_appearance"\)/, 'no async theme bootstrap flash');
-  assert.equal(applyEmbeddedSurface(lightLava, { theme: 'light', palette: 'lava' }).html, lightLava, 'explicit-appearance transform stays idempotent');
+  assert.equal(applyEmbeddedSurface(lightLava, { theme: 'light', palette: 'lava' }).html, lightLava);
 
-  // Legacy no-arg transform stays byte-for-byte idempotent.
   const baseOnce = applyEmbeddedSurface(appHtml).html;
   assert.equal(applyEmbeddedSurface(baseOnce).html, baseOnce);
 
+  // app.js init itself must still reveal normally without waiting on any curtain hook.
   const appJs = read('public/app.js');
   assert.match(appJs, /switchView\(restoredView, \{ instant: true \}\)/);
   assert.match(appJs, /switchView\('terminal', \{ instant: true \}\)/);
